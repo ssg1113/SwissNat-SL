@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, ArrowLeftRight, Trash2, Check, User, School, Calendar, Award } from 'lucide-react';
+import { X, ArrowLeftRight, Trash2, Check, User, School, Calendar, Award, AlertTriangle } from 'lucide-react';
 import type { NatRecord } from '../../core/types';
 import { recalculateRecordFlags } from '../../core/sanitizer';
 
@@ -41,6 +41,18 @@ export const MobilePlayerModal: React.FC<MobilePlayerModalProps> = ({
         ...prev,
         LastName: prev.FirstName,
         FirstName: prev.LastName,
+      };
+      return recalculateRecordFlags(updated);
+    });
+  };
+
+  const handleApplyDobCategory = () => {
+    if (!form.dobCategory && !form.dobClubnumber) return;
+    setForm(prev => {
+      const updated = {
+        ...prev,
+        Category: prev.dobCategory || prev.Category,
+        Clubnumber: prev.dobClubnumber || prev.Clubnumber,
       };
       return recalculateRecordFlags(updated);
     });
@@ -259,6 +271,89 @@ export const MobilePlayerModal: React.FC<MobilePlayerModalProps> = ({
                 </button>
               </div>
             </div>
+          </div>
+
+          {/* Age Category & Club Number Section */}
+          <div style={{
+            background: form.dobClubnumber && form.dobClubnumber !== form.Clubnumber ? 'rgba(245, 158, 11, 0.08)' : 'var(--bg-secondary)',
+            border: `1px solid ${form.dobClubnumber && form.dobClubnumber !== form.Clubnumber ? 'rgba(245, 158, 11, 0.4)' : 'var(--border-color)'}`,
+            borderRadius: 'var(--radius-md)',
+            padding: 12,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: 10 }}>
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: 2 }}>
+                  Division / Age Category:
+                </label>
+                <input
+                  type="text"
+                  value={form.Category || ''}
+                  onChange={e => handleChange('Category', e.target.value)}
+                  placeholder="e.g. Under 12 Open"
+                  className="cell-input"
+                  style={{ width: '100%', padding: '8px 10px', fontSize: 12 }}
+                />
+              </div>
+
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: 2 }}>
+                  Club Number:
+                </label>
+                <input
+                  type="text"
+                  value={form.Clubnumber}
+                  onChange={e => handleChange('Clubnumber', e.target.value)}
+                  placeholder="e.g. 112"
+                  className="cell-input font-mono"
+                  style={{ width: '100%', padding: '8px 10px', fontWeight: 700 }}
+                />
+              </div>
+            </div>
+
+            {form.dobClubnumber && form.dobClubnumber !== form.Clubnumber && (
+              <div style={{
+                background: form.isOverAge ? 'rgba(239, 68, 68, 0.12)' : 'rgba(245, 158, 11, 0.14)',
+                border: `1px solid ${form.isOverAge ? 'rgba(239, 68, 68, 0.3)' : 'rgba(245, 158, 11, 0.35)'}`,
+                borderRadius: 8,
+                padding: '8px 10px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 11, color: form.isOverAge ? 'var(--accent-rose-dark)' : 'var(--accent-amber-dark)' }}>
+                  <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <div>
+                    <div style={{ fontWeight: 700 }}>
+                      {form.isOverAge ? 'Over-Age for Category' : 'Age Category Discrepancy'}
+                    </div>
+                    <div style={{ fontSize: 10, marginTop: 2, opacity: 0.9 }}>
+                      {form.ageMismatchReason || `DOB suggests: ${form.dobCategory || 'Standard'} (Club #${form.dobClubnumber})`}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleApplyDobCategory}
+                  style={{
+                    alignSelf: 'flex-start',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    padding: '4px 10px',
+                    borderRadius: 6,
+                    background: form.isOverAge ? 'var(--accent-rose-light)' : 'var(--accent-amber-light)',
+                    color: form.isOverAge ? 'var(--accent-rose-dark)' : 'var(--accent-amber-dark)',
+                    border: `1px solid ${form.isOverAge ? 'var(--accent-rose-border)' : 'var(--accent-amber-border)'}`,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Sync to DOB Group (#{form.dobClubnumber})
+                </button>
+              </div>
+            )}
           </div>
 
           {/* FIDE ID & Rating Row */}

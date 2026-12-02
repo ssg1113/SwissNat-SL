@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
-import { ArrowLeftRight, Trash2, Plus, Search, Filter, Info, Download, Check, Layers, FileSpreadsheet, FolderTree, Hash, RefreshCw } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { ArrowLeftRight, Trash2, Plus, Search, Filter, Info, Download, Check, Layers, FolderTree, Hash, RefreshCw, AlertTriangle, Calendar } from 'lucide-react';
 import type { NatRecord } from '../../core/types';
-import { downloadNatXls, downloadNatXlsx } from '../../core/natBuilder';
-import { recalculateRecordFlags, getClubNumberForCategory } from '../../core/sanitizer';
+import { downloadNatXls } from '../../core/natBuilder';
+import { recalculateRecordFlags, getClubNumberForCategory, detectTournamentYear } from '../../core/sanitizer';
 import { cleanSchoolName } from '../../core/transliterate';
 export interface WebNatTableProps {
   records: NatRecord[];
@@ -22,12 +22,30 @@ export const WebNatTable: React.FC<WebNatTableProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [groupByClub, setGroupByClub] = useState(false);
+  const [filterMismatches, setFilterMismatches] = useState(false);
+  const [tournamentYear, setTournamentYear] = useState<number>(() => detectTournamentYear(records));
+
+  // Sync tournamentYear if auto-detected year changes on new dataset
+  useEffect(() => {
+    if (records.length > 0) {
+      const detected = detectTournamentYear(records);
+      setTournamentYear(detected);
+    }
+  }, [records.length]);
 
   // Extract unique categories/divisions
   const categories = Array.from(new Set(records.map(r => r.Category).filter(Boolean)));
 
+  // Helper to check if a record has an age discrepancy
+  const isRecordMismatch = (r: NatRecord) =>
+    r.flags.some(f => f.includes('Age Mismatch') || f.includes('Over-age') || f.includes('Under-age') || f.includes('Gender Mismatch')) ||
+    (Boolean(r.dobClubnumber) && r.dobClubnumber !== r.Clubnumber);
+
+  const mismatchRecords = records.filter(isRecordMismatch);
+
   // Filter records
   const filtered = records.filter(r => {
+    if (filterMismatches && !isRecordMismatch(r)) return false;
     const matchesCategory = selectedCategory === 'all' || r.Category === selectedCategory;
     const query = searchQuery.toLowerCase().trim();
     if (!query) return matchesCategory;
@@ -65,8 +83,6 @@ export const WebNatTable: React.FC<WebNatTableProps> = ({
     const updated = records.map(r => {
       if (r.id === id) {
         const modified = { ...r, [field]: value };
-        // Recalculate flags whenever ANY field changes
-        modified.flags = recalculateRecordFlags(modified);
         // Auto-update Club Number when Category or Sex changes
         if (field === 'Category') {
           const autoClub = getClubNumberForCategory(value, modified.Sex);
@@ -75,11 +91,33 @@ export const WebNatTable: React.FC<WebNatTableProps> = ({
           const autoClub = getClubNumberForCategory(modified.Category, value);
           if (autoClub) modified.Clubnumber = autoClub;
         }
+        // Recalculate flags whenever ANY field changes
+        modified.flags = recalculateRecordFlags(modified, tournamentYear);
         return modified;
       }
       return r;
     });
     onRecordsChange(updated);
+  };
+
+  // Apply DOB-derived Category & Club Number for an individual player
+  const handleApplyDobCategory = (id: string) => {
+    const target = records.find(r => r.id === id);
+    if (!target || !target.dobClubnumber) return;
+    const updated = records.map(r => {
+      if (r.id === id && r.dobClubnumber) {
+        const modified = {
+          ...r,
+          Category: r.dobCategory || r.Category,
+          Clubnumber: r.dobClubnumber,
+        };
+        modified.flags = recalculateRecordFlags(modified, tournamentYear);
+        return modified;
+      }
+      return r;
+    });
+    onRecordsChange(updated);
+    onNotify?.(`Updated player to birthday group "${target.dobCategory}" (Club #${target.dobClubnumber})!`);
   };
 
   // Auto-sync Club Numbers based on Age Categories for all records
@@ -89,7 +127,9 @@ export const WebNatTable: React.FC<WebNatTableProps> = ({
       const calc = getClubNumberForCategory(r.Category, r.Sex);
       if (calc && calc !== r.Clubnumber) {
         synced++;
-        return { ...r, Clubnumber: calc };
+        const mod = { ...r, Clubnumber: calc };
+        mod.flags = recalculateRecordFlags(mod, tournamentYear);
+        return mod;
       }
       return r;
     });
@@ -291,10 +331,95 @@ export const WebNatTable: React.FC<WebNatTableProps> = ({
               </button>
             );
           })}
+          {/* Age Mismatches Quick Filter Chip */}
+          {mismatchRecords.length > 0 && (
+            <button
+              onClick={() => setFilterMismatches(!filterMismatches)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '5px 12px',
+                fontSize: 12,
+                fontWeight: 700,
+                borderRadius: 'var(--radius-full)',
+                background: filterMismatches ? '#e11d48' : '#fff1f2',
+                color: filterMismatches ? '#ffffff' : '#be123c',
+                border: '1px solid ' + (filterMismatches ? '#be123c' : '#fecdd3'),
+                boxShadow: filterMismatches ? '0 1px 4px rgba(225, 29, 72, 0.35)' : 'none',
+                cursor: 'pointer',
+                transition: 'all 0.15s ease',
+              }}
+              title="Filter to only show players whose birthday does not match their registered age category"
+            >
+              <AlertTriangle size={13} />
+              <span>Age Mismatches</span>
+              <span
+                style={{
+                  fontSize: 10,
+                  fontWeight: 800,
+                  padding: '1px 5px',
+                  borderRadius: 4,
+                  background: filterMismatches ? 'rgba(255, 255, 255, 0.28)' : '#fee2e2',
+                  color: filterMismatches ? '#ffffff' : '#991b1b',
+                  border: filterMismatches ? '1px solid rgba(255, 255, 255, 0.4)' : '1px solid #fecdd3',
+                }}
+              >
+                {mismatchRecords.length}
+              </span>
+            </button>
+          )}
         </div>
 
         {/* Search Input & Action Buttons */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          {/* Event Year selector / indicator */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '6px 10px',
+              fontSize: 12,
+              fontWeight: 600,
+              borderRadius: 'var(--radius-md)',
+              background: 'var(--bg-secondary)',
+              border: '1px solid var(--border-color)',
+              color: 'var(--text-muted)',
+            }}
+            title="Chess age categories count to January 1st of this tournament year"
+          >
+            <Calendar size={13} color="var(--accent-cyan)" />
+            <span>Event Year:</span>
+            <input
+              type="number"
+              value={tournamentYear}
+              onChange={e => {
+                const y = parseInt(e.target.value, 10);
+                if (!isNaN(y) && y >= 2000 && y <= 2040) {
+                  setTournamentYear(y);
+                  const updated = records.map(r => {
+                    const mod = { ...r };
+                    mod.flags = recalculateRecordFlags(mod, y);
+                    return mod;
+                  });
+                  onRecordsChange(updated);
+                }
+              }}
+              style={{
+                width: 54,
+                fontSize: 12,
+                fontWeight: 700,
+                color: 'var(--text-main)',
+                background: 'transparent',
+                border: 'none',
+                outline: 'none',
+                textAlign: 'center',
+                fontFamily: 'var(--font-mono)',
+              }}
+            />
+          </div>
+
           <div style={{
             position: 'relative',
             display: 'flex',
@@ -522,6 +647,18 @@ export const WebNatTable: React.FC<WebNatTableProps> = ({
                   ? displayRecords.filter(item => (item.Clubnumber || '') === (r.Clubnumber || '')).length
                   : 0;
 
+                const hasAgeMismatch = isRecordMismatch(r);
+                const isOverAge = Boolean(r.isOverAge);
+                const hasError = r.flags.some(f =>
+                  f.includes('NIC') || f.includes('Invalid') || f.includes('Wrong') || f.includes('Rejected')
+                ) || isOverAge;
+                const hasWarning = !hasError && (hasAgeMismatch || r.flags.some(f => f.includes('Typo')));
+                const rowClass = hasError ? 'has-flag has-flag-error' : (hasWarning ? 'has-flag has-flag-warning' : (r.flags.length > 0 ? 'has-flag' : ''));
+
+                const isBirthdayError = r.flags.some(f => f.includes('Invalid Birthday'));
+                const isFideError = r.flags.some(f => f.includes('NIC') || f.includes('Invalid FIDE'));
+                const isRatingError = r.flags.some(f => f.includes('Invalid Rating'));
+
                 return (
                   <React.Fragment key={r.id}>
                     {groupByClub && isNewGroup && (
@@ -565,21 +702,9 @@ export const WebNatTable: React.FC<WebNatTableProps> = ({
                         </td>
                       </tr>
                     )}
-                    {(() => {
-                      const hasError = r.flags.some(f =>
-                        f.includes('NIC') || f.includes('Invalid') || f.includes('Wrong') || f.includes('Rejected')
-                      );
-                      const hasWarning = !hasError && r.flags.some(f => f.includes('Typo'));
-                      const rowClass = hasError ? 'has-flag has-flag-error' : (hasWarning ? 'has-flag has-flag-warning' : (r.flags.length > 0 ? 'has-flag' : ''));
-
-                      const isBirthdayError = r.flags.some(f => f.includes('Invalid Birthday'));
-                      const isFideError = r.flags.some(f => f.includes('NIC') || f.includes('Invalid FIDE'));
-                      const isRatingError = r.flags.some(f => f.includes('Invalid Rating'));
-
-                      return (
-                        <tr className={rowClass}>
+                    <tr className={rowClass}>
                           {/* Col 0: Index Number with error badge indicator */}
-                          <td style={{ textAlign: 'center', color: hasError ? '#e11d48' : 'var(--text-dim)', fontSize: 11, fontWeight: 700 }}>
+                          <td style={{ textAlign: 'center', color: hasError ? '#e11d48' : (hasWarning ? '#b45309' : 'var(--text-dim)'), fontSize: 11, fontWeight: 700 }}>
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
                               {hasError && (
                                 <span
@@ -592,7 +717,21 @@ export const WebNatTable: React.FC<WebNatTableProps> = ({
                                     boxShadow: '0 0 0 2px rgba(225, 29, 72, 0.25)',
                                     flexShrink: 0,
                                   }}
-                                  title="Row contains wrong data (highlighted)"
+                                  title="Row contains over-age or invalid data (highlighted in red)"
+                                />
+                              )}
+                              {!hasError && hasWarning && (
+                                <span
+                                  style={{
+                                    width: 7,
+                                    height: 7,
+                                    borderRadius: '50%',
+                                    background: '#f59e0b',
+                                    display: 'inline-block',
+                                    boxShadow: '0 0 0 2px rgba(245, 158, 11, 0.25)',
+                                    flexShrink: 0,
+                                  }}
+                                  title="Row has age category mismatch or typo warning (highlighted in amber)"
                                 />
                               )}
                               {index + 1}
@@ -674,22 +813,40 @@ export const WebNatTable: React.FC<WebNatTableProps> = ({
 
                           {/* Col 6: Clubnumber */}
                           <td style={{ textAlign: 'center' }}>
-                            <input
-                              type="text"
-                              className="cell-input font-mono"
-                              value={r.Clubnumber}
-                              onChange={e => handleCellChange(r.id, 'Clubnumber', e.target.value)}
-                              style={{
-                                width: 52,
-                                textAlign: 'center',
-                                fontWeight: 700,
-                                color: 'var(--accent-gold-dark)',
-                                background: '#fffbeb',
-                                borderRadius: 'var(--radius-xs)',
-                              }}
-                              placeholder="—"
-                              title={`Club Number: ${r.Clubnumber || 'Not assigned'} for ${r.Category || 'Age Category'}`}
-                            />
+                            <div style={{ position: 'relative', display: 'inline-flex', flexDirection: 'column', alignItems: 'center' }}>
+                              <input
+                                type="text"
+                                className="cell-input font-mono"
+                                value={r.Clubnumber}
+                                onChange={e => handleCellChange(r.id, 'Clubnumber', e.target.value)}
+                                style={{
+                                  width: 52,
+                                  textAlign: 'center',
+                                  fontWeight: 700,
+                                  color: hasAgeMismatch ? (isOverAge ? '#b91c1c' : '#b45309') : 'var(--accent-gold-dark)',
+                                  background: hasAgeMismatch ? (isOverAge ? '#fee2e2' : '#fef3c7') : '#fffbeb',
+                                  border: hasAgeMismatch ? (isOverAge ? '1.5px solid #f87171' : '1.5px solid #f59e0b') : '1px solid var(--border-color)',
+                                  borderRadius: 'var(--radius-xs)',
+                                }}
+                                placeholder="—"
+                                title={hasAgeMismatch ? (r.ageMismatchReason || `DOB Category suggests Club #${r.dobClubnumber}`) : `Club Number: ${r.Clubnumber || 'Not assigned'} for ${r.Category || 'Age Category'}`}
+                              />
+                              {hasAgeMismatch && r.dobClubnumber && (
+                                <span
+                                  style={{
+                                    fontSize: 9,
+                                    fontWeight: 800,
+                                    color: isOverAge ? '#b91c1c' : '#b45309',
+                                    lineHeight: 1,
+                                    marginTop: 2,
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                  title={`Birthday corresponds to Club #${r.dobClubnumber} (${r.dobCategory})`}
+                                >
+                                  DOB: #{r.dobClubnumber}
+                                </span>
+                              )}
+                            </div>
                           </td>
 
                           {/* Col 7: ClubName - All letters included */}
@@ -713,11 +870,11 @@ export const WebNatTable: React.FC<WebNatTableProps> = ({
                               onChange={e => handleCellChange(r.id, 'Birthday', e.target.value)}
                               style={{
                                 width: 85,
-                                color: isBirthdayError ? '#b91c1c' : 'var(--accent-cyan-dark)',
-                                fontWeight: isBirthdayError ? 700 : 600,
+                                color: isBirthdayError ? '#b91c1c' : (hasAgeMismatch ? '#b45309' : 'var(--accent-cyan-dark)'),
+                                fontWeight: (isBirthdayError || hasAgeMismatch) ? 700 : 600,
                               }}
                               placeholder="YYYYMMDD"
-                              title={isBirthdayError ? `Invalid Birthday: "${r.Birthday}". Required format: YYYYMMDD.` : undefined}
+                              title={isBirthdayError ? `Invalid Birthday: "${r.Birthday}". Required format: YYYYMMDD.` : (hasAgeMismatch ? r.ageMismatchReason : undefined)}
                             />
                           </td>
 
@@ -802,15 +959,22 @@ export const WebNatTable: React.FC<WebNatTableProps> = ({
                                 </span>
                               ) : (
                                 r.flags.map(f => {
-                                  const isErr = f.includes('NIC') || f.includes('Invalid') || f.includes('Rejected');
+                                  const isErr = f.includes('NIC') || f.includes('Invalid') || f.includes('Rejected') || f.includes('Over-age');
+                                  const isMismatch = f.includes('Age Mismatch') || f.includes('Under-age') || f.includes('Gender Mismatch');
                                   return (
                                     <span
                                       key={f}
-                                      className={`badge ${isErr ? 'badge-rose' : 'badge-gold'}`}
-                                      style={{ fontSize: 10, fontWeight: isErr ? 700 : 600 }}
-                                      title={isErr ? `Wrong data retained: "${f}". Row highlighted.` : f}
+                                      className={`badge ${isErr ? 'badge-rose' : (isMismatch ? 'badge-gold' : 'badge-gold')}`}
+                                      style={{
+                                        fontSize: 10,
+                                        fontWeight: (isErr || isMismatch) ? 700 : 600,
+                                        border: isMismatch ? '1px solid #f59e0b' : undefined,
+                                        background: isMismatch ? '#fef3c7' : undefined,
+                                        color: isMismatch ? '#92400e' : undefined,
+                                      }}
+                                      title={r.ageMismatchReason || (isErr ? `Wrong data retained: "${f}". Row highlighted.` : f)}
                                     >
-                                      {isErr ? '⚠️ ' : ''}{f}
+                                      {(isErr || isMismatch) ? '⚠️ ' : ''}{f}
                                     </span>
                                   );
                                 })
@@ -829,7 +993,7 @@ export const WebNatTable: React.FC<WebNatTableProps> = ({
                                 borderRadius: 'var(--radius-xs)',
                                 border: '1px solid var(--border-color)',
                               }}
-                              title="View raw Google Form inputs"
+                              title="View raw Google Form inputs and Age details"
                             >
                               <Info size={13} />
                             </button>
@@ -852,30 +1016,79 @@ export const WebNatTable: React.FC<WebNatTableProps> = ({
                             </button>
                           </td>
                         </tr>
-                      );
-                    })()}
 
                     {/* Expandable Raw Data Drawer (Zero Data Loss) */}
                     {isExpanded && (
                       <tr style={{ background: 'var(--bg-card-subtle)' }}>
                         <td colSpan={18} style={{ padding: '12px 18px', borderBottom: '1px solid var(--border-color)' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 24, fontSize: 12, flexWrap: 'wrap' }}>
-                            <div>
-                              <span style={{ color: 'var(--text-dim)', fontWeight: 600 }}>Raw Form Name: </span>
-                              <span style={{ color: 'var(--text-main)', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>{r.rawName || '(Empty)'}</span>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 24, fontSize: 12, flexWrap: 'wrap' }}>
+                              <div>
+                                <span style={{ color: 'var(--text-dim)', fontWeight: 600 }}>Raw Form Name: </span>
+                                <span style={{ color: 'var(--text-main)', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>{r.rawName || '(Empty)'}</span>
+                              </div>
+                              <div>
+                                <span style={{ color: 'var(--text-dim)', fontWeight: 600 }}>Raw School/Club: </span>
+                                <span style={{ color: 'var(--text-main)' }}>{r.rawSchool || '(Empty)'}</span>
+                              </div>
+                              <div>
+                                <span style={{ color: 'var(--text-dim)', fontWeight: 600 }}>Registered Division: </span>
+                                <span style={{ color: 'var(--accent-gold-dark)', fontWeight: 600 }}>{r.Category || 'Not specified'}</span>
+                              </div>
+                              <div>
+                                <span style={{ color: 'var(--text-dim)', fontWeight: 600 }}>Club Number (Col 6): </span>
+                                <span style={{ color: '#92400e', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>{r.Clubnumber ? `#${r.Clubnumber}` : '(None)'}</span>
+                              </div>
+                              {r.dobCategory && (
+                                <div>
+                                  <span style={{ color: 'var(--text-dim)', fontWeight: 600 }}>DOB Category (Jan 1, {tournamentYear}): </span>
+                                  <span style={{ color: '#166534', fontWeight: 700 }}>{r.dobCategory} (Club #{r.dobClubnumber})</span>
+                                </div>
+                              )}
                             </div>
-                            <div>
-                              <span style={{ color: 'var(--text-dim)', fontWeight: 600 }}>Raw School/Club: </span>
-                              <span style={{ color: 'var(--text-main)' }}>{r.rawSchool || '(Empty)'}</span>
-                            </div>
-                            <div>
-                              <span style={{ color: 'var(--text-dim)', fontWeight: 600 }}>Division / Category: </span>
-                              <span style={{ color: 'var(--accent-gold-dark)', fontWeight: 600 }}>{r.Category || 'Not specified'}</span>
-                            </div>
-                            <div>
-                              <span style={{ color: 'var(--text-dim)', fontWeight: 600 }}>Club Number (Col 6): </span>
-                              <span style={{ color: '#92400e', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>{r.Clubnumber ? `#${r.Clubnumber}` : '(None)'}</span>
-                            </div>
+
+                            {/* Age Validation Notification Card in Drawer */}
+                            {hasAgeMismatch && (
+                              <div style={{
+                                padding: '10px 14px',
+                                borderRadius: 6,
+                                background: isOverAge ? '#fff1f2' : '#fffbeb',
+                                border: '1px solid ' + (isOverAge ? '#fecdd3' : '#fde68a'),
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 12,
+                                flexWrap: 'wrap',
+                              }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                                  <span style={{ fontWeight: 800, color: isOverAge ? '#e11d48' : '#b45309' }}>
+                                    ⚠️ {isOverAge ? 'Over-age Discrepancy:' : 'Age Category Discrepancy:'}
+                                  </span>
+                                  <span style={{ color: 'var(--text-main)', fontSize: 12 }}>
+                                    {r.ageMismatchReason || `Player registered for ${r.Category} (Club #${r.Clubnumber}), but birthday indicates ${r.dobCategory} (Club #${r.dobClubnumber}).`}
+                                  </span>
+                                </div>
+                                {r.dobClubnumber && (
+                                  <button
+                                    onClick={() => handleApplyDobCategory(r.id)}
+                                    style={{
+                                      background: 'linear-gradient(135deg, #d97706 0%, #b45309 100%)',
+                                      color: '#ffffff',
+                                      border: 'none',
+                                      borderRadius: 4,
+                                      padding: '5px 12px',
+                                      fontSize: 11,
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                      boxShadow: '0 1px 3px rgba(217, 119, 6, 0.3)',
+                                    }}
+                                    title={`Update category to ${r.dobCategory} and Club #${r.dobClubnumber}`}
+                                  >
+                                    Apply DOB Group (#{r.dobClubnumber})
+                                  </button>
+                                )}
+                              </div>
+                            )}
                           </div>
                         </td>
                       </tr>

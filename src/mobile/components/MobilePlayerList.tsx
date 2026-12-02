@@ -25,8 +25,19 @@ export const MobilePlayerList: React.FC<MobilePlayerListProps> = ({
 
   const categories = Array.from(new Set(records.map(r => r.Category).filter(Boolean)));
 
+  const isRecordMismatch = (r: NatRecord) =>
+    r.flags.some(f => f.includes('Age Mismatch') || f.includes('Over-age') || f.includes('Under-age') || f.includes('Gender Mismatch')) ||
+    (Boolean(r.dobClubnumber) && r.dobClubnumber !== r.Clubnumber);
+
+  const mismatchCount = records.filter(isRecordMismatch).length;
+
   const filtered = records.filter(r => {
-    const matchesCat = selectedCategory === 'all' || r.Category === selectedCategory;
+    const matchesCat =
+      selectedCategory === 'all'
+        ? true
+        : selectedCategory === 'mismatches'
+        ? isRecordMismatch(r)
+        : r.Category === selectedCategory;
     if (!searchQuery.trim()) return matchesCat;
     const q = searchQuery.toLowerCase().trim();
     return matchesCat && (
@@ -161,6 +172,26 @@ export const MobilePlayerList: React.FC<MobilePlayerListProps> = ({
           >
             All ({records.length})
           </button>
+
+          {mismatchCount > 0 && (
+            <button
+              type="button"
+              onClick={() => onSelectCategory(selectedCategory === 'mismatches' ? 'all' : 'mismatches')}
+              style={{
+                padding: '6px 12px',
+                borderRadius: 16,
+                fontSize: 12,
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                border: '1px solid ' + (selectedCategory === 'mismatches' ? '#be123c' : '#fecdd3'),
+                background: selectedCategory === 'mismatches' ? '#e11d48' : '#fff1f2',
+                color: selectedCategory === 'mismatches' ? '#ffffff' : '#be123c',
+                cursor: 'pointer',
+              }}
+            >
+              ⚠️ Age Check ({mismatchCount})
+            </button>
+          )}
 
           {categories.map(cat => {
             const count = records.filter(r => r.Category === cat).length;
@@ -337,6 +368,26 @@ export const MobilePlayerList: React.FC<MobilePlayerListProps> = ({
                   </span>
                 )}
 
+                {record.Clubnumber && (
+                  <span style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    padding: '1px 6px',
+                    borderRadius: 4,
+                    color: record.isOverAge ? '#b91c1c' : (record.dobClubnumber && record.dobClubnumber !== record.Clubnumber ? '#b45309' : '#92400e'),
+                    background: record.isOverAge ? '#fee2e2' : (record.dobClubnumber && record.dobClubnumber !== record.Clubnumber ? '#fef3c7' : '#fffbeb'),
+                    border: '1px solid ' + (record.isOverAge ? '#fecdd3' : (record.dobClubnumber && record.dobClubnumber !== record.Clubnumber ? '#fde68a' : '#fef3c7')),
+                  }}>
+                    Club #{record.Clubnumber}
+                    {record.dobClubnumber && record.dobClubnumber !== record.Clubnumber && (
+                      <span style={{ opacity: 0.9, fontWeight: 800 }}>• DOB: #{record.dobClubnumber}</span>
+                    )}
+                  </span>
+                )}
+
                 {record.Fide_No && (
                   <span style={{
                     display: 'inline-flex',
@@ -362,12 +413,13 @@ export const MobilePlayerList: React.FC<MobilePlayerListProps> = ({
                         fontWeight: 700,
                         padding: '1px 6px',
                         borderRadius: 4,
-                        background: f.includes('NIC') ? 'var(--accent-rose-light)' : 'var(--accent-gold-light)',
-                        color: f.includes('NIC') ? 'var(--accent-rose-dark)' : 'var(--accent-gold-dark)',
+                        background: (f.includes('NIC') || f.includes('Over-age') || f.includes('Invalid')) ? 'var(--accent-rose-light)' : 'var(--accent-gold-light)',
+                        color: (f.includes('NIC') || f.includes('Over-age') || f.includes('Invalid')) ? 'var(--accent-rose-dark)' : 'var(--accent-gold-dark)',
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: 3,
                       }}
+                      title={record.ageMismatchReason || f}
                     >
                       <AlertCircle size={10} />
                       {f}

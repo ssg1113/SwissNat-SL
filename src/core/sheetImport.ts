@@ -6,13 +6,14 @@
  */
 
 import * as XLSX from 'xlsx';
-import { autoDetectColumns, sanitizePlayerRow } from './sanitizer';
+import { autoDetectColumns, sanitizePlayerRow, detectTournamentYear } from './sanitizer';
 import type { ColumnMapping, NatRecord, RawPlayerRow, SplitMode } from './types';
 
 export interface ImportResult {
   records: NatRecord[];
   rows: RawPlayerRow[];
   mapping: ColumnMapping;
+  detectedYear?: number;
 }
 
 /** Removes rows where every cell is blank. */
@@ -98,15 +99,22 @@ export function collectHeaders(rows: any[]): string[] {
 export function buildRecordsFromRows(
   rawRows: any[],
   splitMode: SplitMode,
-  mappingOverride?: ColumnMapping
+  mappingOverride?: ColumnMapping,
+  tournamentYearOverride?: number
 ): ImportResult {
   const rows = normalizeImportedRows(rawRows);
   if (rows.length === 0) {
     throw new Error('No valid data rows found in the file, pasted text, or link.');
   }
   const mapping = mappingOverride || autoDetectColumns(collectHeaders(rows));
-  const records = rows.map((row, idx) => sanitizePlayerRow(row, idx, mapping, splitMode));
-  return { records, rows, mapping };
+  const tournamentYear = tournamentYearOverride || detectTournamentYear(rows);
+  const categoriesInSheet = Array.from(new Set(
+    rows.map(r => mapping.category ? String(r[mapping.category] || '') : '').filter(Boolean)
+  ));
+  const records = rows.map((row, idx) =>
+    sanitizePlayerRow(row, idx, mapping, splitMode, tournamentYear, categoriesInSheet)
+  );
+  return { records, rows, mapping, detectedYear: tournamentYear };
 }
 
 /** Parses an uploaded .xlsx / .xls / .csv file (ArrayBuffer) into JSON rows. */

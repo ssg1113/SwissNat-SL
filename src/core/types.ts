@@ -39,6 +39,10 @@ export interface NatRecord {
   rawName: string; // Original raw name for arbiter transparency
   rawSchool: string; // Original school
   flags: string[]; // Sanitization audit notes (e.g. 'Transliterated', 'NIC Rejected')
+  dobCategory?: string; // Natural category derived from Birthday as of Jan 1st
+  dobClubnumber?: string; // Natural Club Number derived from Birthday
+  ageMismatchReason?: string; // Detailed audit reason for age category discrepancy
+  isOverAge?: boolean; // Strictly over the age limit for the registered category
 }
 
 export interface ColumnMapping {

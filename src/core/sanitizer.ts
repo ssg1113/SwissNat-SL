@@ -7,6 +7,9 @@
 import { cleanSchoolName } from './transliterate';
 import { cleanDotsAndNormalizeSpaces, splitSriLankanName } from './nameSplitter';
 import type { RawPlayerRow, NatRecord, ColumnMapping, SplitMode } from './types';
+import { validatePlayerAge, getNaturalCategoryForAge, detectTournamentYear } from './ageValidator';
+
+export { validatePlayerAge, getNaturalCategoryForAge, detectTournamentYear };
 
 /**
  * Normalizes FIDE ID (Col 10):
@@ -698,7 +701,9 @@ export function sanitizePlayerRow(
   raw: RawPlayerRow,
   index: number,
   mapping: ColumnMapping,
-  splitMode: SplitMode = 'surname_first'
+  splitMode: SplitMode = 'surname_first',
+  tournamentYear?: number,
+  tournamentCategories?: string[]
 ): NatRecord {
   const flags: string[] = [];
 
@@ -843,11 +848,42 @@ export function sanitizePlayerRow(
   // 6. Sex
   const sex = sanitizeSex(rawGender, rawCategory);
 
-  // 7. Club Number (auto-calculated from age category or preserved from mapping)
+  // Validate Age Category against Birthday as of Jan 1st of tournament year
+  const effectiveYear = tournamentYear || new Date().getFullYear();
+  let dobCategory: string | undefined;
+  let dobClubnumber: string | undefined;
+  let ageMismatchReason: string | undefined;
+  let isOverAge: boolean | undefined;
+
+  if (birthday && !isBirthdayInvalid) {
+    const ageRes = validatePlayerAge(rawCategory, birthday, sex, effectiveYear, tournamentCategories);
+    dobCategory = ageRes.expectedCategory;
+    dobClubnumber = ageRes.expectedClubNumber;
+    ageMismatchReason = ageRes.reason;
+    isOverAge = ageRes.isOverAge;
+
+    if (ageRes.hasMismatch) {
+      if (ageRes.isOverAge) {
+        flags.push(`Over-age (${rawCategory || 'Age'} vs DOB #${dobClubnumber})`);
+      } else if (ageRes.isUnderAgeForOverCategory) {
+        flags.push(`Under-age for Over Category (DOB #${dobClubnumber})`);
+      } else if (ageRes.isGenderMismatch) {
+        flags.push('Gender Mismatch in Category');
+      } else if (ageRes.inputClubNumber !== ageRes.expectedClubNumber) {
+        flags.push(`Age Mismatch (Input #${ageRes.inputClubNumber} vs DOB #${dobClubnumber})`);
+      }
+    }
+  }
+
+  // 7. Club Number (auto-calculated from age category, or birthday if category is blank, or preserved from mapping)
   const rawClubNumber = (mapping.clubnumber ? raw[mapping.clubnumber] : '') || (raw.clubnumber || raw.Clubnumber || raw.ClubNo || '');
   let clubnumber = String(rawClubNumber || '').trim();
   if (!clubnumber) {
-    clubnumber = getClubNumberForCategory(rawCategory, sex);
+    if (rawCategory) {
+      clubnumber = getClubNumberForCategory(rawCategory, sex);
+    } else if (dobClubnumber) {
+      clubnumber = dobClubnumber;
+    }
   }
 
   // 8. Title
@@ -880,17 +916,25 @@ export function sanitizePlayerRow(
     Rtg_Int: rtgInt,
     Title: title,
     K: k,
-    Category: rawCategory,
+    Category: rawCategory || dobCategory || '',
     rawName: combinedRawName,
     rawSchool: rawSchool,
     flags,
+    dobCategory,
+    dobClubnumber,
+    ageMismatchReason,
+    isOverAge,
   };
 }
 
 /**
  * Recalculates sanitization status flags when an arbiter edits a record or swaps names
  */
-export function recalculateRecordFlags(r: NatRecord): string[] {
+export function recalculateRecordFlags(
+  r: NatRecord,
+  tournamentYear?: number,
+  tournamentCategories?: string[]
+): string[] {
   const flags: string[] = [];
 
   // 1. Check FIDE ID
@@ -904,10 +948,12 @@ export function recalculateRecordFlags(r: NatRecord): string[] {
   }
 
   // 2. Check Birthday
+  let isBirthdayInvalid = false;
   if (r.Birthday) {
     const { isInvalid } = sanitizeBirthday(r.Birthday, r.Category);
     if (isInvalid) {
       flags.push('Invalid Birthday');
+      isBirthdayInvalid = true;
     }
   }
 
@@ -930,6 +976,34 @@ export function recalculateRecordFlags(r: NatRecord): string[] {
     flags.push('Typo Auto-Corrected');
   }
 
+  // 5. Check Age Category vs Birthday
+  const effectiveYear = tournamentYear || new Date().getFullYear();
+  if (r.Birthday && !isBirthdayInvalid) {
+    const ageRes = validatePlayerAge(r.Category, r.Birthday, r.Sex, effectiveYear, tournamentCategories);
+    r.dobCategory = ageRes.expectedCategory;
+    r.dobClubnumber = ageRes.expectedClubNumber;
+    r.ageMismatchReason = ageRes.reason;
+    r.isOverAge = ageRes.isOverAge;
+
+    if (ageRes.hasMismatch) {
+      if (ageRes.isOverAge) {
+        flags.push(`Over-age (${r.Category || 'Age'} vs DOB #${ageRes.expectedClubNumber})`);
+      } else if (ageRes.isUnderAgeForOverCategory) {
+        flags.push(`Under-age for Over Category (DOB #${ageRes.expectedClubNumber})`);
+      } else if (ageRes.isGenderMismatch) {
+        flags.push('Gender Mismatch in Category');
+      } else if (ageRes.inputClubNumber !== ageRes.expectedClubNumber) {
+        flags.push(`Age Mismatch (Input #${ageRes.inputClubNumber} vs DOB #${ageRes.expectedClubNumber})`);
+      }
+    }
+  } else {
+    r.dobCategory = undefined;
+    r.dobClubnumber = undefined;
+    r.ageMismatchReason = undefined;
+    r.isOverAge = undefined;
+  }
+
   return flags;
 }
+
 

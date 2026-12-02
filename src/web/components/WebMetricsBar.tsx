@@ -14,6 +14,10 @@ export const WebMetricsBar: React.FC<WebMetricsBarProps> = ({ records }) => {
 
   const nicStripped = records.filter(r => r.flags.includes('NIC Rejected')).length;
   const typoFixed = records.filter(r => r.flags.includes('Typo Auto-Corrected')).length;
+  const ageMismatches = records.filter(r =>
+    r.flags.some(f => f.includes('Age Mismatch') || f.includes('Over-age') || f.includes('Under-age') || f.includes('Gender Mismatch')) ||
+    (Boolean(r.dobClubnumber) && r.dobClubnumber !== r.Clubnumber)
+  ).length;
 
   const categories = Array.from(new Set(records.map(r => r.Category).filter(Boolean)));
 
@@ -123,12 +127,21 @@ export const WebMetricsBar: React.FC<WebMetricsBarProps> = ({ records }) => {
           </div>
           <div>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 700 }}>
-              Auto-Sanitization
+              Auto-Sanitization & Ages
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
               <span className="badge badge-emerald" title="All names preserved with 100% of letters included">
-                {total} Names Preserved
+                {total} Preserved
               </span>
+              {ageMismatches > 0 ? (
+                <span className="badge badge-rose" style={{ fontWeight: 700 }} title="Players whose birthday indicates an age category discrepancy">
+                  ⚠️ {ageMismatches} Age Mismatches
+                </span>
+              ) : (
+                <span className="badge badge-emerald" title="All player birthdays verified against Jan 1st chess age categories">
+                  ✓ Ages Validated
+                </span>
+              )}
               {nicStripped > 0 && (
                 <span className="badge badge-rose" title="9-digit NIC numbers removed from FIDE ID">
                   {nicStripped} NIC Filtered
