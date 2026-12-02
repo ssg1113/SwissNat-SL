@@ -1,25 +1,63 @@
 /**
  * SwissNat SL - Shared spreadsheet import helpers
  *
- * Used by both the Web (PC) and Mobile views so that file uploads, pasted
- * rows and Google Sheets links are all parsed and column-mapped identically.
+ * Supports both:
+ * 1. Standard 1-row-per-player registration sheets (Individual & Team events)
+ * 2. Wide 1-row-per-team Google Form / Excel sheets (e.g. School Name, Age Group,
+ *    Name - Player 1..7, FIDE ID - Player 1..7), expanding each team row into
+ *    1 row per player in exact player order without ever mixing teams.
  */
 
 import * as XLSX from 'xlsx';
-import { autoDetectColumns, sanitizePlayerRow, detectTournamentYear } from './sanitizer';
-import type { ColumnMapping, NatRecord, RawPlayerRow, SplitMode } from './types';
+import {
+  autoDetectColumns,
+  sanitizePlayerRow,
+  detectTournamentYear,
+  assignTeamClubNumbers,
+  sortTeamRecordsByClubAndBoard,
+  normalizeCutoffDate,
+} from './sanitizer';
+import type { ColumnMapping, NatRecord, RawPlayerRow, SplitMode, TournamentConfig } from './types';
 
 export interface ImportResult {
   records: NatRecord[];
   rows: RawPlayerRow[];
   mapping: ColumnMapping;
   detectedYear?: number;
+  cutoffDate?: string;
+  wasWideTeamSheet?: boolean;
+  teamCount?: number;
 }
 
-/** Removes rows where every cell is blank. */
+export interface WidePlayerSlot {
+  slotKey: number; // 1..50 for Player/Board 1..50; 101..120 for Reserve 1..20
+  displayNumber: number; // 1, 2, 3...
+  isReserve: boolean;
+  nameHeader?: string;
+  fideIdHeader?: string;
+  ratingHeader?: string;
+  birthdayHeader?: string;
+  genderHeader?: string;
+}
+
+export interface WideTeamDetection {
+  isWideTeamFormat: boolean;
+  schoolHeader: string;
+  teamHeader: string;
+  categoryHeader: string;
+  eventHeader: string;
+  genderHeader: string;
+  timestampHeader: string;
+  clubnumberHeader: string;
+  slots: WidePlayerSlot[];
+}
+
+/** Removes rows where every cell is blank (or only commas/whitespace). */
 export function filterEmptyRows(rows: any[]): any[] {
   return rows.filter(row => {
-    const values = Object.values(row ?? {}).map(v => String(v ?? '').trim()).filter(Boolean);
+    const values = Object.values(row ?? {})
+      .map(v => String(v ?? '').trim())
+      .filter(Boolean);
     return values.length > 0;
   });
 }
@@ -29,7 +67,7 @@ export function filterEmptyRows(rows: any[]): any[] {
  * title/banner row with the real headers in row 2, re-keys rows by those headers.
  */
 export function normalizeImportedRows(rawRows: any[]): any[] {
-  let rows = filterEmptyRows(rawRows);
+  const rows = filterEmptyRows(rawRows);
   if (rows.length < 2) return rows;
 
   const row0Keys = Object.keys(rows[0]);
@@ -41,6 +79,7 @@ export function normalizeImportedRows(rawRows: any[]): any[] {
         const s = String(v || '').toLowerCase();
         return (
           s.includes('name') ||
+          s.includes('player') ||
           s.includes('school') ||
           s.includes('birth') ||
           s.includes('fide') ||
@@ -51,9 +90,20 @@ export function normalizeImportedRows(rawRows: any[]): any[] {
         );
       });
 
+    const buildUniqueHeaders = (rawVals: any[]) => {
+      const seen = new Map<string, number>();
+      return rawVals.map(v => {
+        const base = String(v || '').replace(/[\r\n]+/g, ' ').trim();
+        if (!base) return '';
+        const count = seen.get(base) || 0;
+        seen.set(base, count + 1);
+        return count === 0 ? base : `${base} (${count + 1})`;
+      });
+    };
+
     // Case 1: Row 0 is a title/banner row and Row 1 contains the actual column headers
     if (rows.length > 2 && isHeaderList(Object.values(rows[1]))) {
-      const customHeaders = Object.values(rows[1]).map(v => String(v || '').trim());
+      const customHeaders = buildUniqueHeaders(Object.values(rows[1]));
       const shiftedRows = rows.slice(2).map(r => {
         const newObj: Record<string, any> = {};
         const vals = Object.values(r);
@@ -67,7 +117,7 @@ export function normalizeImportedRows(rawRows: any[]): any[] {
 
     // Case 2: Row 0 itself contains the column headers
     if (isHeaderList(Object.values(rows[0]))) {
-      const customHeaders = Object.values(rows[0]).map(v => String(v || '').trim());
+      const customHeaders = buildUniqueHeaders(Object.values(rows[0]));
       const shiftedRows = rows.slice(1).map(r => {
         const newObj: Record<string, any> = {};
         const vals = Object.values(r);
@@ -86,35 +136,457 @@ export function normalizeImportedRows(rawRows: any[]): any[] {
 /** Collects header names from the first few rows (some rows omit empty columns). */
 export function collectHeaders(rows: any[]): string[] {
   const headerSet = new Set<string>();
-  for (const r of rows.slice(0, 5)) {
+  for (const r of rows.slice(0, 10)) {
     Object.keys(r).forEach(k => headerSet.add(k));
   }
   return Array.from(headerSet);
 }
 
 /**
+ * Checks whether a cell in a player-name slot is blank or a placeholder
+ * such as "No", "NO", "0", "-", "No Player", "None", "N/A", or "නැත".
+ */
+export function isPlaceholderPlayerName(val: any): boolean {
+  if (val === undefined || val === null) return true;
+  const trimmed = String(val).replace(/[\r\n\t]+/g, ' ').trim();
+  if (!trimmed) return true;
+
+  // Must contain at least one alphabetic, Sinhala, or Tamil letter (rejects "0", "-", "1", "...")
+  if (!/[A-Za-z\u0D80-\u0DFF\u0B80-\u0BFF]/.test(trimmed)) return true;
+
+  const normalized = trimmed
+    .toLowerCase()
+    .replace(/[.!?,;:'"`\-_/()[\]]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const placeholders = new Set([
+    'no',
+    'n0',
+    'none',
+    'nil',
+    'na',
+    'n a',
+    'null',
+    'empty',
+    'blank',
+    'no player',
+    'no players',
+    'no reserve',
+    'no reserves',
+    'no board',
+    'not applicable',
+    'not available',
+    'no name',
+    'none player',
+    'no fide',
+    'no fide id',
+    'නැත',
+    'නැ',
+    'අදාළ නොවේ',
+    'illai',
+  ]);
+
+  return placeholders.has(normalized);
+}
+
+/**
+ * Detects wide 1-row-per-team spreadsheets where each team row contains multiple numbered player columns,
+ * e.g. `Name - Player 1`, `FIDE ID - Player 1 (...)`, `Name - Player 2`, ..., `Name - Player 7`.
+ */
+export function detectWideTeamColumns(headers: string[]): WideTeamDetection {
+  let schoolHeader = '';
+  let teamHeader = '';
+  let categoryHeader = '';
+  let eventHeader = '';
+  let genderHeader = '';
+  let timestampHeader = '';
+  let clubnumberHeader = '';
+
+  const slotMap = new Map<number, WidePlayerSlot>();
+
+  const getOrCreateSlot = (slotKey: number, displayNumber: number, isReserve: boolean): WidePlayerSlot => {
+    let slot = slotMap.get(slotKey);
+    if (!slot) {
+      slot = { slotKey, displayNumber, isReserve };
+      slotMap.set(slotKey, slot);
+    }
+    return slot;
+  };
+
+  for (const raw of headers) {
+    const clean = raw
+      .replace(/[\r\n]+/g, ' ')
+      .toLowerCase()
+      .trim()
+      .replace(/['"’`]/g, '')
+      .replace(/\s+/g, ' ');
+
+    if (!clean || clean.startsWith('__empty')) continue;
+
+    // 1. Check if this header refers to a numbered Player / Board / Reserve slot
+    let slotKey: number | null = null;
+    let displayNum = 0;
+    let isReserve = false;
+
+    const reserveMatch =
+      clean.match(/\b(?:reserve|res|sub|අතිරේක)(?:\s*player)?[\s#\-_.:]*0?(\d{1,2})\b/i) ||
+      clean.match(/\b0?(\d{1,2})(?:st|nd|rd|th)?\s*(?:reserve|අතිරේක)\b/i);
+
+    const playerMatch =
+      clean.match(/\b(?:player|board|plr|brd|ක්‍රීඩකයා|ක්‍රීඩිකාව|තරඟකරු|පුවරු|පුවරුව)[\s#\-_.:]*0?(\d{1,2})\b/i) ||
+      clean.match(/\b0?(\d{1,2})(?:st|nd|rd|th)?\s*(?:player|board|ක්‍රීඩකයා|ක්‍රීඩිකාව|පුවරුව)\b/i);
+
+    if (reserveMatch) {
+      displayNum = parseInt(reserveMatch[1], 10);
+      slotKey = 100 + displayNum;
+      isReserve = true;
+    } else if (playerMatch) {
+      displayNum = parseInt(playerMatch[1], 10);
+      slotKey = displayNum;
+      isReserve = false;
+    } else if (/\b(?:reserve\s*player|reserve\s*name|name\s*-\s*reserve)\b/i.test(clean)) {
+      displayNum = 1;
+      slotKey = 101;
+      isReserve = true;
+    }
+
+    if (slotKey !== null && displayNum >= 1 && displayNum <= 30) {
+      const slot = getOrCreateSlot(slotKey, displayNum, isReserve);
+      const hasFide = clean.includes('fide') || clean.includes('fid');
+      const hasRating = clean.includes('rating') || clean.includes('rtg') || clean.includes('elo') || clean.includes('ශ්‍රේණිගත');
+      const hasBirth = clean.includes('birth') || clean.includes('dob') || clean.includes('bday') || clean.includes('උපන්');
+      const hasGender = clean.includes('gender') || clean.includes('sex') || clean.includes('ස්ත්‍රී') || clean.includes('පුරුෂ');
+      const hasName = clean.includes('name') || clean.includes('නම');
+      const isNonNatExtra =
+        clean.includes('nic') ||
+        clean.includes('phone') ||
+        clean.includes('contact') ||
+        clean.includes('whatsapp') ||
+        clean.includes('email') ||
+        clean.includes('admission') ||
+        clean.includes('grade') ||
+        clean.includes('photo');
+
+      if (hasFide && hasRating) {
+        if (!slot.fideIdHeader) slot.fideIdHeader = raw;
+        if (!slot.ratingHeader) slot.ratingHeader = raw;
+      } else if (hasFide) {
+        if (!slot.fideIdHeader) slot.fideIdHeader = raw;
+      } else if (hasRating) {
+        if (!slot.ratingHeader) slot.ratingHeader = raw;
+      } else if (hasBirth) {
+        if (!slot.birthdayHeader) slot.birthdayHeader = raw;
+      } else if (hasGender) {
+        if (!slot.genderHeader) slot.genderHeader = raw;
+      } else if (!isNonNatExtra && (hasName || /^(?:player|board|reserve|res)[\s#\-_.:]*0?\d{1,2}$/i.test(clean))) {
+        if (!slot.nameHeader) slot.nameHeader = raw;
+      }
+      continue;
+    }
+
+    // 2. Team-level metadata columns (non-numbered)
+    if (!timestampHeader && clean.includes('timestamp')) {
+      timestampHeader = raw;
+      continue;
+    }
+
+    if (
+      !clubnumberHeader &&
+      (clean === 'clubnumber' ||
+        clean === 'club number' ||
+        clean === 'club no' ||
+        clean === 'team no' ||
+        clean === 'team number')
+    ) {
+      clubnumberHeader = raw;
+      continue;
+    }
+
+    const isEventCol =
+      clean.includes('playing event') ||
+      clean.includes('ඉසව්ව') ||
+      clean.includes('blitz') ||
+      clean.includes('rapid') ||
+      clean.includes('time control');
+    if (!eventHeader && isEventCol) {
+      eventHeader = raw;
+      continue;
+    }
+
+    if (
+      !categoryHeader &&
+      !isEventCol &&
+      (clean.includes('age group') ||
+        clean.includes('age category') ||
+        clean.includes('category') ||
+        clean.includes('division') ||
+        clean.includes('section') ||
+        clean === 'age' ||
+        clean.includes('කාණ්ඩය'))
+    ) {
+      categoryHeader = raw;
+      continue;
+    }
+
+    if (
+      !genderHeader &&
+      (clean.includes('gender') || clean.includes('sex') || clean.includes('ස්ත්‍රී') || clean.includes('පුරුෂ'))
+    ) {
+      genderHeader = raw;
+      continue;
+    }
+
+    const hasSchoolWord =
+      clean.includes('school') ||
+      clean.includes('club') ||
+      clean.includes('college') ||
+      clean.includes('academy') ||
+      clean.includes('institution') ||
+      clean.includes('පාසල');
+    const hasTeamWord =
+      clean === 'team' ||
+      clean.includes('team name') ||
+      clean.includes('team letter') ||
+      /\bteam\b/.test(clean) ||
+      clean.includes('කණ්ඩායම') ||
+      clean.includes('කණ්ඩායම්');
+
+    if (!schoolHeader && hasSchoolWord) {
+      schoolHeader = raw;
+    } else if (!teamHeader && hasTeamWord && !hasSchoolWord) {
+      teamHeader = raw;
+    }
+  }
+
+  if (!schoolHeader && teamHeader) {
+    schoolHeader = teamHeader;
+    teamHeader = '';
+  }
+
+  const orderedSlots = Array.from(slotMap.values())
+    .filter(s => Boolean(s.nameHeader))
+    .sort((a, b) => a.slotKey - b.slotKey);
+
+  return {
+    isWideTeamFormat: orderedSlots.length >= 2,
+    schoolHeader,
+    teamHeader,
+    categoryHeader,
+    eventHeader,
+    genderHeader,
+    timestampHeader,
+    clubnumberHeader,
+    slots: orderedSlots,
+  };
+}
+
+/**
+ * Expands wide 1-row-per-team rows into individual player rows (1 row per valid player).
+ * Each source team row gets a distinct `__teamRowId` so separate team rows are NEVER mixed,
+ * even when a school submits multiple teams or rows with similar names.
+ */
+export function expandWideTeamRows(
+  teamRows: any[],
+  detection: WideTeamDetection
+): { expandedRows: RawPlayerRow[]; mapping: ColumnMapping; teamCount: number } {
+  const expandedRows: RawPlayerRow[] = [];
+  let validTeamCount = 0;
+
+  teamRows.forEach((row, rowIdx) => {
+    const rawSchool = detection.schoolHeader ? String(row[detection.schoolHeader] ?? '').trim() : '';
+    const rawTeam = detection.teamHeader ? String(row[detection.teamHeader] ?? '').trim() : '';
+    const rawCategory = detection.categoryHeader ? String(row[detection.categoryHeader] ?? '').trim() : '';
+    const rawEvent = detection.eventHeader ? String(row[detection.eventHeader] ?? '').trim() : '';
+    const rawTeamGender = detection.genderHeader ? String(row[detection.genderHeader] ?? '').trim() : '';
+    const rawTimestamp = detection.timestampHeader ? String(row[detection.timestampHeader] ?? '').trim() : '';
+    const rawClubNo = detection.clubnumberHeader ? String(row[detection.clubnumberHeader] ?? '').trim() : '';
+
+    // Collect valid players for this single team row in exact Player 1..N order
+    const rowPlayers: RawPlayerRow[] = [];
+
+    detection.slots.forEach((slot, slotIdx) => {
+      const rawPlayerName = slot.nameHeader ? row[slot.nameHeader] : '';
+      if (isPlaceholderPlayerName(rawPlayerName)) {
+        return; // Skip empty / "No" / "0" / "-" / "No Player" slot
+      }
+
+      const rawFide = slot.fideIdHeader ? row[slot.fideIdHeader] : '';
+      const rawRating = slot.ratingHeader ? row[slot.ratingHeader] : '';
+      const rawBirthday = slot.birthdayHeader ? row[slot.birthdayHeader] : '';
+      const rawGender = (slot.genderHeader ? row[slot.genderHeader] : '') || rawTeamGender;
+
+      const boardOrder = slotIdx + 1;
+      const boardLabel = slot.isReserve
+        ? `Reserve ${slot.displayNumber}`
+        : `Player ${slot.displayNumber}`;
+
+      rowPlayers.push({
+        fullName: String(rawPlayerName).replace(/[\r\n]+/g, ' ').trim(),
+        fideId: rawFide !== undefined && rawFide !== null ? String(rawFide).trim() : '',
+        rating: rawRating !== undefined && rawRating !== null ? String(rawRating).trim() : '',
+        birthday: rawBirthday !== undefined && rawBirthday !== null ? String(rawBirthday).trim() : '',
+        gender: rawGender ? String(rawGender).trim() : '',
+        school: rawSchool,
+        teamName: rawTeam,
+        category: rawCategory,
+        event: rawEvent,
+        timestamp: rawTimestamp,
+        clubnumber: rawClubNo,
+        boardNumber: String(boardOrder),
+        __teamRowId: `team_${rowIdx + 1}`,
+        __boardLabel: boardLabel,
+      });
+    });
+
+    if (rowPlayers.length > 0) {
+      validTeamCount++;
+      expandedRows.push(...rowPlayers);
+    }
+  });
+
+  const playerHeadersSummary =
+    detection.slots.length > 0
+      ? `${detection.slots[0].nameHeader?.trim()} … ${detection.slots[detection.slots.length - 1].nameHeader?.trim()} (${detection.slots.length} boards)`
+      : 'Player 1..N';
+
+  const fideHeadersSummary = detection.slots.some(s => s.fideIdHeader)
+    ? `FIDE ID - Player 1..${detection.slots.length}`
+    : '';
+
+  // Synthetic mapping where keys match expanded row properties + readable labels for UI display
+  const mapping: ColumnMapping = {
+    fullName: 'fullName',
+    firstName: '',
+    lastName: '',
+    birthday: detection.slots.some(s => s.birthdayHeader) ? 'birthday' : '',
+    gender: 'gender',
+    category: detection.categoryHeader ? 'category' : '',
+    event: detection.eventHeader ? 'event' : '',
+    school: detection.schoolHeader ? 'school' : '',
+    teamName: detection.teamHeader ? 'teamName' : '',
+    boardNumber: 'boardNumber',
+    fideId: fideHeadersSummary ? 'fideId' : '',
+    rating: detection.slots.some(s => s.ratingHeader) ? 'rating' : '',
+    nationalRating: '',
+    title: '',
+    kFactor: '',
+    clubnumber: detection.clubnumberHeader ? 'clubnumber' : '',
+  };
+
+  // Attach human-readable summary metadata as non-breaking properties for UI display if inspected
+  (mapping as any).__wideSummary = {
+    playerColumns: playerHeadersSummary,
+    schoolColumn: detection.schoolHeader || '(Team / School)',
+    categoryColumn: detection.categoryHeader || '(Age Group)',
+    fideColumns: fideHeadersSummary || '(None)',
+    teamCount: validTeamCount,
+  };
+
+  return { expandedRows, mapping, teamCount: validTeamCount };
+}
+
+/**
  * Turns raw sheet rows into sanitized NAT records.
- * Throws if there are no usable rows.
+ * Automatically expands wide 1-row-per-team sheets into 1-row-per-player records
+ * without mixing teams, and assigns division/team Club Numbers.
  */
 export function buildRecordsFromRows(
   rawRows: any[],
   splitMode: SplitMode,
   mappingOverride?: ColumnMapping,
-  tournamentYearOverride?: number
+  tournamentYearOverride?: number | string,
+  tournamentConfig?: TournamentConfig
 ): ImportResult {
-  const rows = normalizeImportedRows(rawRows);
-  if (rows.length === 0) {
+  const normalizedRows = normalizeImportedRows(rawRows);
+  if (normalizedRows.length === 0) {
     throw new Error('No valid data rows found in the file, pasted text, or link.');
   }
-  const mapping = mappingOverride || autoDetectColumns(collectHeaders(rows));
-  const tournamentYear = tournamentYearOverride || detectTournamentYear(rows);
-  const categoriesInSheet = Array.from(new Set(
-    rows.map(r => mapping.category ? String(r[mapping.category] || '') : '').filter(Boolean)
-  ));
-  const records = rows.map((row, idx) =>
-    sanitizePlayerRow(row, idx, mapping, splitMode, tournamentYear, categoriesInSheet)
+
+  const headers = collectHeaders(normalizedRows);
+  const wideDetection = !mappingOverride ? detectWideTeamColumns(headers) : null;
+
+  // Wide 1-row-per-team expansion (e.g. School Name, Age Group, Name - Player 1..7, FIDE ID - Player 1..7)
+  if (wideDetection && wideDetection.isWideTeamFormat) {
+    const { expandedRows, mapping, teamCount } = expandWideTeamRows(normalizedRows, wideDetection);
+    if (expandedRows.length === 0) {
+      throw new Error('No valid player names were found inside the team columns.');
+    }
+
+    const effectiveTeamConfig: TournamentConfig = {
+      tournamentType: tournamentConfig?.tournamentType || 'team',
+      cutoffDate: normalizeCutoffDate(tournamentConfig?.cutoffDate ?? tournamentYearOverride),
+      ageGroupPreset: tournamentConfig?.ageGroupPreset || 'auto',
+      // For wide team sheets with explicit Age Group and no birthdays, keep the team's Age Group intact
+      autoAssignFromCutoff: Boolean(tournamentConfig?.autoAssignFromCutoff && mapping.birthday),
+    };
+
+    const categoriesInSheet = Array.from(
+      new Set(expandedRows.map(r => String(r.category || '')).filter(Boolean))
+    );
+
+    let records = expandedRows.map((row, idx) =>
+      sanitizePlayerRow(
+        row,
+        idx,
+        mapping,
+        splitMode,
+        effectiveTeamConfig.cutoffDate,
+        categoriesInSheet,
+        effectiveTeamConfig
+      )
+    );
+
+    if (effectiveTeamConfig.tournamentType === 'team') {
+      // Assign unique Age-Group-prefixed Clubnumbers per team row (e.g. 801, 802...; 5801, 5802...)
+      // Keep the exact expanded team-by-team & Player 1..N order without mixing teams!
+      records = assignTeamClubNumbers(records, false).map((r, idx) => ({
+        ...r,
+        ID_No: String(idx + 1),
+      }));
+    }
+
+    return {
+      records,
+      rows: expandedRows,
+      mapping,
+      detectedYear: detectTournamentYear(expandedRows),
+      cutoffDate: effectiveTeamConfig.cutoffDate,
+      wasWideTeamSheet: true,
+      teamCount,
+    };
+  }
+
+  // Standard 1-row-per-player processing
+  const mapping = mappingOverride || autoDetectColumns(headers);
+  const detectedYear = detectTournamentYear(normalizedRows);
+  const cutoffDate = normalizeCutoffDate(
+    tournamentConfig?.cutoffDate ?? tournamentYearOverride ?? detectedYear
   );
-  return { records, rows, mapping, detectedYear: tournamentYear };
+  const categoriesInSheet = Array.from(
+    new Set(
+      normalizedRows.map(r => (mapping.category ? String(r[mapping.category] || '') : '')).filter(Boolean)
+    )
+  );
+
+  let records = normalizedRows.map((row, idx) =>
+    sanitizePlayerRow(
+      row,
+      idx,
+      mapping,
+      splitMode,
+      cutoffDate,
+      categoriesInSheet,
+      tournamentConfig
+    )
+  );
+
+  if (tournamentConfig?.tournamentType === 'team') {
+    records = assignTeamClubNumbers(records, Boolean(tournamentConfig.autoAssignFromCutoff));
+    records = sortTeamRecordsByClubAndBoard(records);
+  }
+
+  return { records, rows: normalizedRows, mapping, detectedYear, cutoffDate, wasWideTeamSheet: false };
 }
 
 /** Parses an uploaded .xlsx / .xls / .csv file (ArrayBuffer) into JSON rows. */
@@ -250,7 +722,6 @@ export async function fetchGoogleSheetRows(input: string, fetchImpl: typeof fetc
     try {
       return rowsFromAppsScriptJson(JSON.parse(text));
     } catch {
-      // Some scripts return CSV instead of JSON
       if (looksLikeHtml(text)) throw new Error('The Apps Script link returned a web page instead of data. Deploy it with access "Anyone".');
       return parseSheetText(text);
     }
@@ -268,7 +739,6 @@ export async function fetchGoogleSheetRows(input: string, fetchImpl: typeof fetc
       }
       const text = await response.text();
       if (looksLikeHtml(text)) {
-        // Google returns its sign-in page for private sheets
         sawPrivate = true;
         continue;
       }

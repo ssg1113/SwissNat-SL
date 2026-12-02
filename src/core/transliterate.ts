@@ -358,8 +358,16 @@ export function cleanSchoolName(school: string | undefined | null): string {
   // Standardize uppercase for district/province prefixes before slash: e.g. mr/ -> MR/, g/ -> G/
   str = str.replace(/\b([a-zA-Z]{1,3})\/\s*/g, (_, code) => `${code.toUpperCase()}/ `);
 
+  // Normalize backticks to apostrophes and en/em dashes to standard hyphens
+  str = str.replace(/`/g, "'").replace(/[\u2013\u2014]/g, '-');
+
+  // Normalize spaced commas ("Asoka College , Colombo 10" -> "Asoka College, Colombo 10")
+  // while preserving direct commas without spaces ("Mahinda College,Galle")
+  str = str.replace(/\s+,\s+/g, ', ').replace(/,\s*$/g, '');
+
   // 2. Dots (".") and Saint ("St.") handling:
-  // Temporarily protect Saint short form (St., ST., St, ST, st, S.T., S.T, Saint)
+  // Handle jammed "ST.PETER'S" / "St.Joseph's" (dot followed immediately by a letter) as well as spaced "St. "
+  str = str.replace(/\b(?:St|ST|Saint|S\.?\s*T)\.(?=[A-Za-z])/gi, '___SAINT___ ');
   str = str.replace(/\b(?:St|ST|Saint|S\.?\s*T)\b\.?(?=[\s'’]|$)/gi, '___SAINT___');
 
   // Remove all other '.' characters from the club name

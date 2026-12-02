@@ -7,7 +7,15 @@ import { WebImportTab } from './components/WebImportTab';
 import { WebFooter } from './components/WebFooter';
 import { InstallModal } from '../shared/components/InstallModal';
 import { SiteInfoSection } from '../shared/components/SiteInfoSection';
-import type { NatRecord, RawPlayerRow, ColumnMapping, SplitMode } from '../core/types';
+import type {
+  NatRecord,
+  RawPlayerRow,
+  ColumnMapping,
+  SplitMode,
+  TournamentType,
+  AgeGroupPreset,
+  TournamentConfig,
+} from '../core/types';
 
 export interface WebAppProps {
   records: NatRecord[];
@@ -21,6 +29,16 @@ export interface WebAppProps {
   statusNotification: string | null;
   onNotify: (msg: string) => void;
   isMobile?: boolean;
+  selectedTournamentType: TournamentType | null;
+  cutoffDate: string;
+  ageGroupPreset: AgeGroupPreset;
+  autoAssignFromCutoff: boolean;
+  tournamentConfig: TournamentConfig;
+  isSetupComplete: boolean;
+  onSelectTournamentType: (type: TournamentType) => void;
+  onCutoffDateChange: (date: string) => void;
+  onAgeGroupPresetChange: (preset: AgeGroupPreset) => void;
+  onAutoAssignChange: (autoAssign: boolean) => void;
 }
 
 export const WebApp: React.FC<WebAppProps> = ({
@@ -33,6 +51,16 @@ export const WebApp: React.FC<WebAppProps> = ({
   splitMode,
   statusNotification,
   onNotify,
+  selectedTournamentType,
+  cutoffDate,
+  ageGroupPreset,
+  autoAssignFromCutoff,
+  tournamentConfig,
+  isSetupComplete,
+  onSelectTournamentType,
+  onCutoffDateChange,
+  onAgeGroupPresetChange,
+  onAutoAssignChange,
 }) => {
   const [activeTab, setActiveTab] = useState<'upload' | 'table'>('upload');
   const [isInstallOpen, setIsInstallOpen] = useState(false);
@@ -81,7 +109,12 @@ export const WebApp: React.FC<WebAppProps> = ({
       )}
 
       {/* Summary Metrics Cards */}
-      {records.length > 0 && <WebMetricsBar records={records} />}
+      {records.length > 0 && (
+        <WebMetricsBar
+          records={records}
+          tournamentConfig={tournamentConfig}
+        />
+      )}
 
       {/* Tab Navigation */}
       <div style={{
@@ -108,7 +141,7 @@ export const WebApp: React.FC<WebAppProps> = ({
             }}
           >
             <Upload size={16} />
-            Upload File
+            Tournament Setup &amp; Upload
           </button>
 
           <button
@@ -142,6 +175,16 @@ export const WebApp: React.FC<WebAppProps> = ({
             currentRecords={records}
             onGoToTable={() => setActiveTab('table')}
             onNotify={onNotify}
+            selectedTournamentType={selectedTournamentType}
+            cutoffDate={cutoffDate}
+            ageGroupPreset={ageGroupPreset}
+            autoAssignFromCutoff={autoAssignFromCutoff}
+            tournamentConfig={tournamentConfig}
+            isSetupComplete={isSetupComplete}
+            onSelectTournamentType={onSelectTournamentType}
+            onCutoffDateChange={onCutoffDateChange}
+            onAgeGroupPresetChange={onAgeGroupPresetChange}
+            onAutoAssignChange={onAutoAssignChange}
           />
         )}
 
@@ -156,12 +199,17 @@ export const WebApp: React.FC<WebAppProps> = ({
             selectedCategory={selectedCategory}
             onSelectCategory={onSelectCategory}
             onNotify={onNotify}
+            tournamentConfig={tournamentConfig}
+            onSelectTournamentType={onSelectTournamentType}
+            onCutoffDateChange={onCutoffDateChange}
+            onAgeGroupPresetChange={onAgeGroupPresetChange}
+            onAutoAssignChange={onAutoAssignChange}
           />
         )}
       </main>
 
       {/* Footer */}
-      <WebFooter onOpenInstall={() => setIsInstallOpen(true)} />
+      <WebFooter />
 
       {/* PC / Mobile Separate Install Modal */}
       <InstallModal

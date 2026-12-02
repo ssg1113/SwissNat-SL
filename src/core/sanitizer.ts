@@ -6,10 +6,33 @@
 
 import { cleanSchoolName } from './transliterate';
 import { cleanDotsAndNormalizeSpaces, splitSriLankanName } from './nameSplitter';
-import type { RawPlayerRow, NatRecord, ColumnMapping, SplitMode } from './types';
-import { validatePlayerAge, getNaturalCategoryForAge, detectTournamentYear } from './ageValidator';
+import type {
+  RawPlayerRow,
+  NatRecord,
+  ColumnMapping,
+  SplitMode,
+  TournamentConfig,
+  AgeGroupPreset,
+} from './types';
+import {
+  validatePlayerAge,
+  getNaturalCategoryForAge,
+  detectTournamentYear,
+  calculateAgeAtCutoff,
+  normalizeCutoffDate,
+  parseCategoryString,
+  extractEventSuffix,
+  getTeamDivisionPrefix,
+} from './ageValidator';
 
-export { validatePlayerAge, getNaturalCategoryForAge, detectTournamentYear };
+export {
+  validatePlayerAge,
+  getNaturalCategoryForAge,
+  detectTournamentYear,
+  calculateAgeAtCutoff,
+  normalizeCutoffDate,
+  getTeamDivisionPrefix,
+};
 
 /**
  * Normalizes FIDE ID (Col 10):
@@ -27,9 +50,32 @@ export function sanitizeFideId(val: any): { fideId: string; wasNicStripped: bool
     return { fideId: '', wasNicStripped: false, isInvalid: false };
   }
 
-  // Strip obvious "No" / "None" / Sinhala "නැත" / "-" / "0" (Clean unrated player)
-  const lower = str.toLowerCase();
-  if (['no', 'none', 'n/a', 'na', 'නැත', 'නැ', 'නැත.', 'illai', 'nil', '-', '0'].includes(lower)) {
+  // Strip obvious "No" / "None" / "N0" / "NO FIDE ID" / Sinhala "නැත" / "-" / "0" (Clean unrated player)
+  const lower = str.toLowerCase().replace(/\s+/g, ' ').trim();
+  if (
+    [
+      'no',
+      'no.',
+      'n0',
+      'none',
+      'n/a',
+      'na',
+      'not applicable',
+      'no fide',
+      'no fide id',
+      'no id',
+      'නැත',
+      'නැ',
+      'නැත.',
+      'illai',
+      'nil',
+      'nil.',
+      '-',
+      '--',
+      '---',
+      '0',
+    ].includes(lower)
+  ) {
     return { fideId: '', wasNicStripped: false, isInvalid: false };
   }
 
@@ -412,6 +458,8 @@ export function autoDetectColumns(headers: string[]): ColumnMapping {
     gender: '',
     category: '',
     school: '',
+    teamName: '',
+    boardNumber: '',
     fideId: '',
     rating: '',
     nationalRating: '',
@@ -572,16 +620,40 @@ export function autoDetectColumns(headers: string[]): ColumnMapping {
     }
 
     // 7. School / Club
-    if (
-      !mapping.school &&
-      (text.includes('school') ||
-        text.includes('club') ||
-        text.includes('college') ||
-        text.includes('academy') ||
-        text.includes('institution') ||
-        text.includes('පාසල'))
-    ) {
+    const hasSchoolWord =
+      text.includes('school') ||
+      text.includes('club') ||
+      text.includes('college') ||
+      text.includes('academy') ||
+      text.includes('institution') ||
+      text.includes('පාසල');
+    const hasTeamWord =
+      text === 'team' ||
+      text.includes('team name') ||
+      text.includes('team letter') ||
+      text.includes('team a') ||
+      /\bteam\b/.test(text) ||
+      text.includes('කණ්ඩායම') ||
+      text.includes('කණ්ඩායම්');
+
+    if (!mapping.school && hasSchoolWord) {
       mapping.school = raw;
+    } else if (!mapping.teamName && hasTeamWord && !hasSchoolWord) {
+      mapping.teamName = raw;
+    }
+
+    // 7b. Board Number (for Team Events: Board 1..4, Reserve, etc.)
+    if (
+      !mapping.boardNumber &&
+      (text === 'board' ||
+        text.includes('board no') ||
+        text.includes('board number') ||
+        text.includes('board #') ||
+        text.includes('board order') ||
+        text.includes('පුවරු අංකය') ||
+        text.includes('පුවරුව'))
+    ) {
+      mapping.boardNumber = raw;
     }
 
     // 8. Dedicated FIDE ID (Preferred over combined header)
@@ -691,7 +763,286 @@ export function autoDetectColumns(headers: string[]): ColumnMapping {
     mapping.fullName = candidate;
   }
 
+  // If only a "Team Name" column exists with no separate School column, treat Team Name as primary ClubName source
+  if (!mapping.school && mapping.teamName) {
+    mapping.school = mapping.teamName;
+    mapping.teamName = '';
+  }
+
   return mapping;
+}
+
+/**
+ * Parses a Board Number input (e.g. "1", "Board 2", "B3", "Reserve", "Reserve 1") for Team Events
+ */
+export function parseBoardNumber(val: any): { boardNumber?: number; boardLabel?: string } {
+  if (val === undefined || val === null || val === '') return {};
+  const str = String(val).trim();
+  if (!str || ['-', 'none', 'n/a', 'na', 'නැත'].includes(str.toLowerCase())) return {};
+
+  const lower = str.toLowerCase();
+  if (lower.includes('res') || lower.includes('sub') || lower.includes('අතිරේක')) {
+    const numMatch = lower.match(/(\d+)/);
+    const rNum = numMatch ? parseInt(numMatch[1], 10) : 1;
+    return {
+      boardNumber: 90 + rNum,
+      boardLabel: numMatch ? `Reserve ${rNum}` : 'Reserve',
+    };
+  }
+
+  const numMatch = str.match(/(\d+)/);
+  if (numMatch) {
+    const num = parseInt(numMatch[1], 10);
+    if (!isNaN(num) && num >= 1 && num <= 50) {
+      return {
+        boardNumber: num,
+        boardLabel: `Board ${num}`,
+      };
+    }
+  }
+
+  return {};
+}
+
+/**
+ * Normalizes an optional Team designation (e.g. "A" -> "Team A", "team b" -> "Team B")
+ */
+export function normalizeTeamSuffix(rawTeam: any): string {
+  if (rawTeam === undefined || rawTeam === null || rawTeam === '') return '';
+  const str = String(rawTeam).trim();
+  if (!str) return '';
+  const lower = str.toLowerCase();
+  if (['-', 'no', 'none', 'n/a', 'na', 'නැත', 'nil'].includes(lower)) return '';
+
+  // Single letter "A", "B", "C" or "Team A", "A Team", "කණ්ඩායම A"
+  const singleLetter = str.match(/^(?:team[\s-_]*|කණ්ඩායම[\s-_]*)?([a-zA-Z])(?:\s*team)?$/i);
+  if (singleLetter) {
+    return `Team ${singleLetter[1].toUpperCase()}`;
+  }
+
+  const teamNumber = str.match(/^(?:team[\s-_]*|කණ්ඩායම[\s-_]*)?(\d{1,2})$/i);
+  if (teamNumber) {
+    return `Team ${parseInt(teamNumber[1], 10)}`;
+  }
+
+  return cleanSchoolName(str) || str;
+}
+
+/**
+ * Combines cleaned School name and optional separate Team designation into a single Swiss-Manager ClubName
+ */
+export function combineSchoolAndTeamName(
+  cleanedSchool: string,
+  rawTeam?: any
+): { clubName: string; teamName?: string } {
+  const teamSuffix = normalizeTeamSuffix(rawTeam);
+  if (!teamSuffix) {
+    return { clubName: cleanedSchool };
+  }
+  if (!cleanedSchool) {
+    return { clubName: teamSuffix, teamName: teamSuffix };
+  }
+
+  // Avoid duplicating if cleanedSchool already contains the team suffix
+  const schoolLower = cleanedSchool.toLowerCase();
+  const suffixLower = teamSuffix.toLowerCase();
+  if (
+    schoolLower.endsWith(suffixLower) ||
+    (suffixLower.startsWith('team ') &&
+      new RegExp(`(?:\\bteam\\s+|[-\\s]+)${suffixLower.slice(5)}$`, 'i').test(cleanedSchool))
+  ) {
+    return { clubName: cleanedSchool, teamName: teamSuffix };
+  }
+
+  // If rawTeam itself already contains the school name, use cleaned rawTeam
+  if (suffixLower.includes(schoolLower)) {
+    return { clubName: teamSuffix, teamName: teamSuffix };
+  }
+
+  return {
+    clubName: `${cleanedSchool} - ${teamSuffix}`,
+    teamName: teamSuffix,
+  };
+}
+
+/**
+ * Produces a canonical grouping key for a team name so minor spacing/punctuation differences
+ * ("Royal College - Team A" vs "Royal College Team A" vs "Royal College - A") match the same team.
+ */
+export function normalizeTeamGroupingKey(clubName: string): string {
+  if (!clubName) return '';
+  let s = clubName.trim().toLowerCase();
+  // Normalize "- A" / "- B" at the end to "team a" / "team b"
+  s = s.replace(/\s*-\s*([a-f])\s*$/i, ' team $1');
+  s = s.replace(/\bteam[\s-_]+([a-z0-9]+)\b/gi, 'team $1');
+  s = s.replace(/[-.,()/]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return s;
+}
+
+/**
+ * Computes a 3-4 digit Swiss-Manager Clubnumber (<= 9999) for a Team given its division and 1-based sequence:
+ * - Seq 1..99:
+ *   - Under X Boys/Open: X * 100 + seq (e.g. U08 Boys -> 801..899, U15 Boys -> 1501..1599)
+ *   - Under X Girls: (50 + X) * 100 + seq (e.g. U08 Girls -> 5801..5899, U15 Girls -> 6501..6599)
+ *   - Open Boys: 2501..2599, Open Girls: 7501..7599
+ * - Seq 100..199 (large inter-school divisions with 100+ teams):
+ *   - Under X Boys/Open: (20 + X) * 100 + (seq - 100) (e.g. U08 Boys -> 2800..2899)
+ *   - Under X Girls: (70 + X) * 100 + (seq - 100) (e.g. U08 Girls -> 7800..7899)
+ */
+function computeTeamClubNumberCandidate(
+  categoryStr: string,
+  genderHint: string | undefined,
+  seq: number,
+  overflowNext: () => number
+): number {
+  const parsed = parseCategoryString(categoryStr, genderHint);
+  if (seq <= 99) {
+    const prefix = getTeamDivisionPrefix(categoryStr, genderHint);
+    return prefix * 100 + seq;
+  }
+  if (seq <= 199 && parsed.type === 'under' && parsed.age >= 4 && parsed.age <= 20) {
+    const extPrefix = parsed.isGirl ? 70 + parsed.age : 20 + parsed.age;
+    return extPrefix * 100 + (seq - 100);
+  }
+  return overflowNext();
+}
+
+/**
+ * Assigns unique 3-4 digit Swiss-Manager Club Numbers (<= 9999) per Team within each Division.
+ * - When records come from a 1-row-per-team sheet (`r.teamRowId` is set), each source team row is kept
+ *   strictly as its own team so two separate team rows are NEVER mixed, even if they share a school name.
+ * - When records come from a 1-row-per-player sheet (no `r.teamRowId`), teammates sharing the same
+ *   Division and normalized ClubName receive the same Clubnumber.
+ */
+export function assignTeamClubNumbers(
+  records: NatRecord[],
+  forceReassign = false
+): NatRecord[] {
+  const usedNumbers = new Set<number>();
+  const divisionSeq = new Map<string, number>();
+  const teamToClubNo = new Map<string, string>();
+  const teamToCanonicalName = new Map<string, string>();
+  let overflowSeq = 9501;
+
+  if (!forceReassign) {
+    for (const r of records) {
+      if (r.rawClubnumber) {
+        const parsedNum = parseInt(r.rawClubnumber, 10);
+        if (!isNaN(parsedNum) && parsedNum >= 1 && parsedNum <= 9999) {
+          usedNumbers.add(parsedNum);
+        }
+      }
+    }
+  }
+
+  return records.map(r => {
+    const nextFlags = r.flags.filter(f => f !== 'Missing Team Name');
+    const trimmedClub = (r.ClubName || '').trim();
+
+    if (!trimmedClub && !r.teamRowId) {
+      nextFlags.push('Missing Team Name');
+      return {
+        ...r,
+        Clubnumber: !forceReassign && r.rawClubnumber ? r.rawClubnumber : '',
+        flags: nextFlags,
+      };
+    }
+
+    if (!trimmedClub && r.teamRowId) {
+      nextFlags.push('Missing Team Name');
+    }
+
+    const parsedCat = parseCategoryString(r.Category, r.Sex);
+    const divisionKey = `${parsedCat.type}_${parsedCat.age}_${parsedCat.isGirl ? 'f' : 'm'}_${parsedCat.eventDigit}`;
+
+    // CRITICAL: If r.teamRowId is present (1-row-per-team sheet), key strictly by teamRowId + divisionKey
+    // so separate team rows are NEVER mixed even when a school enters multiple teams with the same name!
+    const fullKey = r.teamRowId
+      ? `${divisionKey}::row::${r.teamRowId}`
+      : `${divisionKey}::name::${normalizeTeamGroupingKey(trimmedClub)}`;
+
+    if (trimmedClub && !teamToCanonicalName.has(fullKey)) {
+      teamToCanonicalName.set(fullKey, trimmedClub);
+    }
+    const canonicalClubName = r.teamRowId
+      ? trimmedClub
+      : (teamToCanonicalName.get(fullKey) ?? trimmedClub);
+
+    if (!forceReassign && r.rawClubnumber) {
+      if (!teamToClubNo.has(fullKey)) {
+        teamToClubNo.set(fullKey, r.rawClubnumber);
+      }
+      return {
+        ...r,
+        ClubName: canonicalClubName,
+        Clubnumber: r.rawClubnumber,
+        flags: nextFlags,
+      };
+    }
+
+    let assigned = teamToClubNo.get(fullKey);
+    if (!assigned) {
+      let seq = (divisionSeq.get(divisionKey) || 0) + 1;
+      let candidate = computeTeamClubNumberCandidate(
+        r.Category,
+        r.Sex,
+        seq,
+        () => overflowSeq++
+      );
+
+      while (usedNumbers.has(candidate) && candidate < 9999) {
+        seq++;
+        candidate = computeTeamClubNumberCandidate(
+          r.Category,
+          r.Sex,
+          seq,
+          () => overflowSeq++
+        );
+      }
+
+      divisionSeq.set(divisionKey, seq);
+      usedNumbers.add(candidate);
+      assigned = String(candidate);
+      teamToClubNo.set(fullKey, assigned);
+    }
+
+    return {
+      ...r,
+      ClubName: canonicalClubName,
+      Clubnumber: assigned,
+      flags: nextFlags,
+    };
+  });
+}
+
+/**
+ * Sorts Team Event records so teammates stay grouped together by Clubnumber and ordered by Board 1..N
+ */
+export function sortTeamRecordsByClubAndBoard(records: NatRecord[]): NatRecord[] {
+  const indexMap = new Map<string, number>();
+  records.forEach((r, idx) => indexMap.set(r.id, idx));
+
+  const sorted = [...records].sort((a, b) => {
+    const clubA = parseInt(a.Clubnumber || '999999', 10);
+    const clubB = parseInt(b.Clubnumber || '999999', 10);
+    if (!isNaN(clubA) && !isNaN(clubB) && clubA !== clubB) {
+      return clubA - clubB;
+    }
+    if ((a.Clubnumber || '') !== (b.Clubnumber || '')) {
+      return (a.Clubnumber || '').localeCompare(b.Clubnumber || '');
+    }
+    const boardA = a.boardNumber ?? 999;
+    const boardB = b.boardNumber ?? 999;
+    if (boardA !== boardB) {
+      return boardA - boardB;
+    }
+    return (indexMap.get(a.id) ?? 0) - (indexMap.get(b.id) ?? 0);
+  });
+
+  return sorted.map((r, idx) => ({
+    ...r,
+    ID_No: String(idx + 1),
+  }));
 }
 
 /**
@@ -702,15 +1053,23 @@ export function sanitizePlayerRow(
   index: number,
   mapping: ColumnMapping,
   splitMode: SplitMode = 'surname_first',
-  tournamentYear?: number,
-  tournamentCategories?: string[]
+  tournamentYearOrCutoff?: number | string,
+  tournamentCategories?: string[],
+  tournamentConfig?: Partial<TournamentConfig>
 ): NatRecord {
   const flags: string[] = [];
+  const tournamentType = tournamentConfig?.tournamentType || 'individual';
+  const ageGroupPreset: AgeGroupPreset = tournamentConfig?.ageGroupPreset || 'auto';
+  const defaultFallbackPreset: 'even' | 'odd' = tournamentType === 'team' ? 'odd' : 'even';
+  const autoAssignFromCutoff = Boolean(tournamentConfig?.autoAssignFromCutoff);
 
   // Extract raw values using mapping with safe fallbacks
-  const rawLastName = (mapping.lastName ? String(raw[mapping.lastName] ?? '').trim() : '') || String(raw.lastName ?? raw.LastName ?? '').trim();
-  const rawFirstName = (mapping.firstName ? String(raw[mapping.firstName] ?? '').trim() : '') || String(raw.firstName ?? raw.FirstName ?? '').trim();
-  const rawFullName = (mapping.fullName ? String(raw[mapping.fullName] ?? '').trim() : '') || String(raw.fullName ?? raw.rawName ?? '').trim();
+  const stripLeadingListNum = (val: string) =>
+    val.replace(/^\s*\d{1,2}(?:[\t.)\-:]+\s*|\t+)(?=[A-Za-z\u0D80-\u0DFF\u0B80-\u0BFF])/u, '').trim();
+
+  const rawLastName = stripLeadingListNum((mapping.lastName ? String(raw[mapping.lastName] ?? '').trim() : '') || String(raw.lastName ?? raw.LastName ?? '').trim());
+  const rawFirstName = stripLeadingListNum((mapping.firstName ? String(raw[mapping.firstName] ?? '').trim() : '') || String(raw.firstName ?? raw.FirstName ?? '').trim());
+  const rawFullName = stripLeadingListNum((mapping.fullName ? String(raw[mapping.fullName] ?? '').trim() : '') || String(raw.fullName ?? raw.rawName ?? '').trim());
   const rawBirthday = (mapping.birthday ? raw[mapping.birthday] : '') || (raw.birthday || raw.Birthday || '');
   const rawGender = (mapping.gender ? raw[mapping.gender] : '') || (raw.gender || raw.Sex || '');
   const rawAgeCategory = String((mapping.category ? raw[mapping.category] : '') || (raw.category || raw.Category || '')).trim();
@@ -721,6 +1080,8 @@ export function sanitizePlayerRow(
     ? [rawAgeCategory, rawEvent].filter(Boolean).join(' - ')
     : rawAgeCategory;
   const rawSchool = (mapping.school ? raw[mapping.school] : '') || (raw.school || raw.ClubName || raw.rawSchool || '');
+  const rawTeam = (mapping.teamName ? raw[mapping.teamName] : '') || raw.teamName || raw.Team || '';
+  const rawBoard = (mapping.boardNumber ? raw[mapping.boardNumber] : '') || raw.boardNumber || raw.Board || '';
   let rawFideId = (mapping.fideId ? raw[mapping.fideId] : '') || (raw.fideId || raw.Fide_No || '');
   let rawRating = (mapping.rating ? raw[mapping.rating] : '') || (raw.rating || raw.Rtg_Int || '');
   const rawNatRating = (mapping.nationalRating ? raw[mapping.nationalRating] : '') || (raw.nationalRating || raw.Rtg_Nat || '');
@@ -816,8 +1177,10 @@ export function sanitizePlayerRow(
     finalFirstName = split.firstName;
   }
 
-  // 2. Clean School Name
-  const cleanedSchool = cleanSchoolName(rawSchool);
+  // 2. Clean School / Team Name & Optional Board Number
+  const baseCleanedSchool = cleanSchoolName(rawSchool);
+  const { clubName: cleanedSchool, teamName } = combineSchoolAndTeamName(baseCleanedSchool, rawTeam);
+  const { boardNumber, boardLabel } = parseBoardNumber(rawBoard);
 
   // 3. Clean FIDE ID (Do NOT remove wrong data - preserve and flag)
   const { fideId, wasNicStripped, isInvalid: isFideInvalid } = sanitizeFideId(rawFideId);
@@ -848,21 +1211,46 @@ export function sanitizePlayerRow(
   // 6. Sex
   const sex = sanitizeSex(rawGender, rawCategory);
 
-  // Validate Age Category against Birthday as of Jan 1st of tournament year
-  const effectiveYear = tournamentYear || new Date().getFullYear();
+  // Validate / Calculate Age Category against Birthday ONLY in Individual Event mode
+  const effectiveCutoff = normalizeCutoffDate(tournamentConfig?.cutoffDate ?? tournamentYearOrCutoff);
   let dobCategory: string | undefined;
   let dobClubnumber: string | undefined;
   let ageMismatchReason: string | undefined;
   let isOverAge: boolean | undefined;
+  let calculatedAgeYears: number | undefined;
+  let calculatedAgeLabel: string | undefined;
+  let calculatedAgeFull: string | undefined;
+  let effectiveAge: number | undefined;
 
-  if (birthday && !isBirthdayInvalid) {
-    const ageRes = validatePlayerAge(rawCategory, birthday, sex, effectiveYear, tournamentCategories);
-    dobCategory = ageRes.expectedCategory;
-    dobClubnumber = ageRes.expectedClubNumber;
+  const categoryForValidation = autoAssignFromCutoff && birthday && !isBirthdayInvalid
+    ? (rawEvent ? ` - ${rawEvent}` : '')
+    : rawCategory;
+
+  if (tournamentType === 'individual' && birthday && !isBirthdayInvalid) {
+    const ageRes = validatePlayerAge(
+      autoAssignFromCutoff ? '' : categoryForValidation,
+      birthday,
+      sex,
+      effectiveCutoff,
+      autoAssignFromCutoff ? undefined : tournamentCategories,
+      ageGroupPreset,
+      defaultFallbackPreset
+    );
+
+    // Preserve event suffix when auto-assigning from cutoff
+    const eventSuffix = extractEventSuffix(rawCategory) || rawEvent;
+    dobCategory = autoAssignFromCutoff && eventSuffix && ageRes.expectedCategory && !ageRes.expectedCategory.includes(eventSuffix)
+      ? `${ageRes.expectedCategory} - ${eventSuffix}`
+      : ageRes.expectedCategory;
+    dobClubnumber = dobCategory ? getClubNumberForCategory(dobCategory, sex) : ageRes.expectedClubNumber;
     ageMismatchReason = ageRes.reason;
     isOverAge = ageRes.isOverAge;
+    calculatedAgeYears = ageRes.calculatedAgeYears ?? undefined;
+    calculatedAgeLabel = ageRes.calculatedAgeLabel || undefined;
+    calculatedAgeFull = ageRes.calculatedAgeFull || undefined;
+    effectiveAge = ageRes.effectiveAge ?? undefined;
 
-    if (ageRes.hasMismatch) {
+    if (!autoAssignFromCutoff && ageRes.hasMismatch) {
       if (ageRes.isOverAge) {
         flags.push(`Over-age (${rawCategory || 'Age'} vs DOB #${dobClubnumber})`);
       } else if (ageRes.isUnderAgeForOverCategory) {
@@ -875,12 +1263,20 @@ export function sanitizePlayerRow(
     }
   }
 
-  // 7. Club Number (auto-calculated from age category, or birthday if category is blank, or preserved from mapping)
-  const rawClubNumber = (mapping.clubnumber ? raw[mapping.clubnumber] : '') || (raw.clubnumber || raw.Clubnumber || raw.ClubNo || '');
-  let clubnumber = String(rawClubNumber || '').trim();
-  if (!clubnumber) {
-    if (rawCategory) {
-      clubnumber = getClubNumberForCategory(rawCategory, sex);
+  const finalCategory = (autoAssignFromCutoff && dobCategory)
+    ? dobCategory
+    : (rawCategory || dobCategory || '');
+
+  // 7. Club Number:
+  // - Individual mode: auto-calculated from Category (or Cutoff-derived DOB category), or preserved from sheet
+  // - Team mode: assigned per-team across the dataset in assignTeamClubNumbers (seeded here if explicit)
+  const rawClubNumberVal = (mapping.clubnumber ? raw[mapping.clubnumber] : '') || (raw.clubnumber || raw.Clubnumber || raw.ClubNo || '');
+  const trimmedRawClubNumber = String(rawClubNumberVal || '').trim();
+  let clubnumber = autoAssignFromCutoff ? '' : trimmedRawClubNumber;
+
+  if (!clubnumber && tournamentType === 'individual') {
+    if (finalCategory) {
+      clubnumber = getClubNumberForCategory(finalCategory, sex);
     } else if (dobClubnumber) {
       clubnumber = dobClubnumber;
     }
@@ -900,6 +1296,7 @@ export function sanitizePlayerRow(
   }
 
   const combinedRawName = [rawLastName, rawFirstName].filter(Boolean).join(' ') || rawFullName;
+  const combinedRawSchool = [rawSchool, rawTeam].filter(Boolean).join(' - ');
 
   return {
     id: `player_${index + 1}`,
@@ -916,10 +1313,20 @@ export function sanitizePlayerRow(
     Rtg_Int: rtgInt,
     Title: title,
     K: k,
-    Category: rawCategory || dobCategory || '',
+    Category: finalCategory,
     rawName: combinedRawName,
-    rawSchool: rawSchool,
+    rawSchool: combinedRawSchool,
+    rawCategory: rawCategory || undefined,
+    rawClubnumber: trimmedRawClubNumber || undefined,
+    teamRowId: raw.__teamRowId ? String(raw.__teamRowId) : undefined,
+    boardNumber,
+    boardLabel: raw.__boardLabel ? String(raw.__boardLabel) : boardLabel,
+    teamName,
     flags,
+    calculatedAgeYears,
+    calculatedAgeLabel,
+    calculatedAgeFull,
+    effectiveAge,
     dobCategory,
     dobClubnumber,
     ageMismatchReason,
@@ -928,21 +1335,23 @@ export function sanitizePlayerRow(
 }
 
 /**
- * Recalculates sanitization status flags when an arbiter edits a record or swaps names
+ * Recalculates sanitization status flags and cutoff age metadata when an arbiter edits a record or swaps names
  */
 export function recalculateRecordFlags(
   r: NatRecord,
-  tournamentYear?: number,
-  tournamentCategories?: string[]
+  tournamentYearOrCutoff?: number | string,
+  tournamentCategories?: string[],
+  tournamentConfig?: Partial<TournamentConfig>
 ): string[] {
   const flags: string[] = [];
+  const tournamentType = tournamentConfig?.tournamentType || 'individual';
+  const ageGroupPreset: AgeGroupPreset = tournamentConfig?.ageGroupPreset || 'auto';
+  const defaultFallbackPreset: 'even' | 'odd' = tournamentType === 'team' ? 'odd' : 'even';
 
   // 1. Check FIDE ID
   if (r.Fide_No) {
     const { wasNicStripped, isInvalid } = sanitizeFideId(r.Fide_No);
-    if (wasNicStripped) {
-      flags.push('Invalid FIDE ID');
-    } else if (isInvalid) {
+    if (wasNicStripped || isInvalid) {
       flags.push('Invalid FIDE ID');
     }
   }
@@ -976,14 +1385,31 @@ export function recalculateRecordFlags(
     flags.push('Typo Auto-Corrected');
   }
 
-  // 5. Check Age Category vs Birthday
-  const effectiveYear = tournamentYear || new Date().getFullYear();
-  if (r.Birthday && !isBirthdayInvalid) {
-    const ageRes = validatePlayerAge(r.Category, r.Birthday, r.Sex, effectiveYear, tournamentCategories);
+  // 4b. Check Team Name presence in Team Event
+  if (tournamentType === 'team' && !(r.ClubName || '').trim()) {
+    flags.push('Missing Team Name');
+  }
+
+  // 5. Check Age Category vs Birthday using Cutoff Date (Individual Event only)
+  const effectiveCutoff = normalizeCutoffDate(tournamentConfig?.cutoffDate ?? tournamentYearOrCutoff);
+  if (tournamentType === 'individual' && r.Birthday && !isBirthdayInvalid) {
+    const ageRes = validatePlayerAge(
+      r.Category,
+      r.Birthday,
+      r.Sex,
+      effectiveCutoff,
+      tournamentCategories,
+      ageGroupPreset,
+      defaultFallbackPreset
+    );
     r.dobCategory = ageRes.expectedCategory;
     r.dobClubnumber = ageRes.expectedClubNumber;
     r.ageMismatchReason = ageRes.reason;
     r.isOverAge = ageRes.isOverAge;
+    r.calculatedAgeYears = ageRes.calculatedAgeYears ?? undefined;
+    r.calculatedAgeLabel = ageRes.calculatedAgeLabel || undefined;
+    r.calculatedAgeFull = ageRes.calculatedAgeFull || undefined;
+    r.effectiveAge = ageRes.effectiveAge ?? undefined;
 
     if (ageRes.hasMismatch) {
       if (ageRes.isOverAge) {
@@ -1001,9 +1427,84 @@ export function recalculateRecordFlags(
     r.dobClubnumber = undefined;
     r.ageMismatchReason = undefined;
     r.isOverAge = undefined;
+    r.calculatedAgeYears = undefined;
+    r.calculatedAgeLabel = undefined;
+    r.calculatedAgeFull = undefined;
+    r.effectiveAge = undefined;
   }
 
   return flags;
+}
+
+/**
+ * Re-applies TournamentConfig (Individual vs Team, Cutoff Date, Age Group Preset, Auto-Assign)
+ * across an existing list of NatRecords while preserving manual name/FIDE/school edits.
+ */
+export function reapplyTournamentConfig(
+  records: NatRecord[],
+  config: TournamentConfig,
+  options?: { forceAssignCategoriesFromCutoff?: boolean }
+): NatRecord[] {
+  if (records.length === 0) return records;
+
+  const forceCutoffCat = Boolean(config.autoAssignFromCutoff || options?.forceAssignCategoriesFromCutoff);
+  const defaultFallbackPreset: 'even' | 'odd' = config.tournamentType === 'team' ? 'odd' : 'even';
+
+  // Collect sheet categories when not forcing pure cutoff-bracket overrides
+  const sheetCategories = forceCutoffCat
+    ? undefined
+    : Array.from(new Set(records.map(r => r.rawCategory || r.Category).filter(Boolean)));
+
+  let updated = records.map(r => {
+    const clone: NatRecord = { ...r };
+    const baseCategory = forceCutoffCat
+      ? ''
+      : (clone.rawCategory ?? clone.Category ?? '');
+
+    if (config.tournamentType === 'individual' && clone.Birthday) {
+      const { isInvalid } = sanitizeBirthday(clone.Birthday, baseCategory);
+      if (!isInvalid) {
+        const ageRes = validatePlayerAge(
+          baseCategory,
+          clone.Birthday,
+          clone.Sex,
+          config.cutoffDate,
+          sheetCategories,
+          config.ageGroupPreset,
+          defaultFallbackPreset
+        );
+        const eventSuffix = extractEventSuffix(clone.rawCategory || clone.Category || '');
+        const derivedCat =
+          forceCutoffCat && eventSuffix && ageRes.expectedCategory && !ageRes.expectedCategory.includes(eventSuffix)
+            ? `${ageRes.expectedCategory} - ${eventSuffix}`
+            : ageRes.expectedCategory;
+
+        if (forceCutoffCat || !baseCategory) {
+          clone.Category = derivedCat || clone.Category;
+        } else {
+          clone.Category = clone.Category || baseCategory;
+        }
+      }
+    }
+
+    // Update Individual Clubnumber; Team Clubnumber is assigned across all records below
+    if (config.tournamentType === 'individual') {
+      if (!forceCutoffCat && clone.rawClubnumber) {
+        clone.Clubnumber = clone.rawClubnumber;
+      } else {
+        clone.Clubnumber = getClubNumberForCategory(clone.Category, clone.Sex);
+      }
+    }
+
+    clone.flags = recalculateRecordFlags(clone, config.cutoffDate, sheetCategories, config);
+    return clone;
+  });
+
+  if (config.tournamentType === 'team') {
+    updated = assignTeamClubNumbers(updated, forceCutoffCat);
+  }
+
+  return updated;
 }
 
 

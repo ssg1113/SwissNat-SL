@@ -1,8 +1,23 @@
 import React, { useState } from 'react';
-import { Search, Plus, ArrowLeftRight, School, Calendar, Award, ChevronRight, UserPlus, AlertCircle } from 'lucide-react';
-import type { NatRecord } from '../../core/types';
+import {
+  Search,
+  ArrowLeftRight,
+  School,
+  Calendar,
+  Award,
+  ChevronRight,
+  UserPlus,
+  AlertCircle,
+  User,
+  Users,
+} from 'lucide-react';
+import type { NatRecord, TournamentConfig, TournamentType } from '../../core/types';
 import { MobilePlayerModal } from './MobilePlayerModal';
-import { recalculateRecordFlags } from '../../core/sanitizer';
+import {
+  recalculateRecordFlags,
+  assignTeamClubNumbers,
+  getClubNumberForCategory,
+} from '../../core/sanitizer';
 
 interface MobilePlayerListProps {
   records: NatRecord[];
@@ -10,6 +25,9 @@ interface MobilePlayerListProps {
   selectedCategory: string;
   onSelectCategory: (cat: string) => void;
   onNotify?: (msg: string) => void;
+  tournamentConfig: TournamentConfig;
+  onSelectTournamentType: (type: TournamentType) => void;
+  onCutoffDateChange: (date: string) => void;
 }
 
 export const MobilePlayerList: React.FC<MobilePlayerListProps> = ({
@@ -18,16 +36,26 @@ export const MobilePlayerList: React.FC<MobilePlayerListProps> = ({
   selectedCategory,
   onSelectCategory,
   onNotify,
+  tournamentConfig,
+  onSelectTournamentType,
+  onCutoffDateChange,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [editingPlayer, setEditingPlayer] = useState<NatRecord | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
+  const isTeam = tournamentConfig.tournamentType === 'team';
   const categories = Array.from(new Set(records.map(r => r.Category).filter(Boolean)));
 
   const isRecordMismatch = (r: NatRecord) =>
-    r.flags.some(f => f.includes('Age Mismatch') || f.includes('Over-age') || f.includes('Under-age') || f.includes('Gender Mismatch')) ||
-    (Boolean(r.dobClubnumber) && r.dobClubnumber !== r.Clubnumber);
+    r.flags.some(
+      f =>
+        f.includes('Age Mismatch') ||
+        f.includes('Over-age') ||
+        f.includes('Under-age') ||
+        f.includes('Gender Mismatch')
+    ) ||
+    (!isTeam && Boolean(r.dobClubnumber) && r.dobClubnumber !== r.Clubnumber);
 
   const mismatchCount = records.filter(isRecordMismatch).length;
 
@@ -40,12 +68,14 @@ export const MobilePlayerList: React.FC<MobilePlayerListProps> = ({
         : r.Category === selectedCategory;
     if (!searchQuery.trim()) return matchesCat;
     const q = searchQuery.toLowerCase().trim();
-    return matchesCat && (
-      r.LastName.toLowerCase().includes(q) ||
-      r.FirstName.toLowerCase().includes(q) ||
-      r.ClubName.toLowerCase().includes(q) ||
-      r.Fide_No.includes(q) ||
-      r.ID_No.includes(q)
+    return (
+      matchesCat &&
+      (r.LastName.toLowerCase().includes(q) ||
+        r.FirstName.toLowerCase().includes(q) ||
+        r.ClubName.toLowerCase().includes(q) ||
+        (r.Clubnumber || '').includes(q) ||
+        r.Fide_No.includes(q) ||
+        r.ID_No.includes(q))
     );
   });
 
@@ -55,28 +85,46 @@ export const MobilePlayerList: React.FC<MobilePlayerListProps> = ({
   };
 
   const handleSavePlayer = (updated: NatRecord) => {
-    onRecordsChange(records.map(r => r.id === updated.id ? updated : r));
+    let next = records.map(r => (r.id === updated.id ? updated : r));
+    if (isTeam) {
+      next = assignTeamClubNumbers(next, true);
+    }
+    onRecordsChange(next);
     onNotify?.(`Updated player "${updated.LastName}, ${updated.FirstName}"`);
   };
 
   const handleDeletePlayer = (id: string) => {
-    onRecordsChange(records.filter(r => r.id !== id));
+    let next = records.filter(r => r.id !== id);
+    if (isTeam) {
+      next = assignTeamClubNumbers(next, true);
+    }
+    onRecordsChange(next);
     onNotify?.('Player deleted');
   };
 
   const handleQuickSwap = (e: React.MouseEvent, record: NatRecord) => {
     e.stopPropagation();
-    const updated = recalculateRecordFlags({
+    const swapped: NatRecord = {
       ...record,
       LastName: record.FirstName,
       FirstName: record.LastName,
-    });
-    onRecordsChange(records.map(r => r.id === record.id ? updated : r));
-    onNotify?.(`Swapped names: ${updated.LastName}, ${updated.FirstName}`);
+    };
+    swapped.flags = recalculateRecordFlags(
+      swapped,
+      tournamentConfig.cutoffDate,
+      categories,
+      tournamentConfig
+    );
+    onRecordsChange(records.map(r => (r.id === record.id ? swapped : r)));
+    onNotify?.(`Swapped names: ${swapped.LastName}, ${swapped.FirstName}`);
   };
 
   const handleAddNewPlayer = () => {
     const newId = String(records.length + 1);
+    const defaultCat =
+      selectedCategory === 'all' || selectedCategory === 'mismatches'
+        ? categories[0] || (tournamentConfig.ageGroupPreset === 'odd' ? 'Under 09 Boys' : 'Under 08 Boys')
+        : selectedCategory;
     const newRecord: NatRecord = {
       id: `new_${Date.now()}`,
       ID_No: newId,
@@ -84,42 +132,135 @@ export const MobilePlayerList: React.FC<MobilePlayerListProps> = ({
       FirstName: 'Player',
       Sex: '',
       Fed: 'SRI',
-      Clubnumber: '',
-      ClubName: '',
-      Birthday: '',
+      Clubnumber: isTeam ? '' : getClubNumberForCategory(defaultCat, ''),
+      ClubName: isTeam ? 'New School Team' : '',
+      Birthday: '20180101',
       Rtg_Nat: '',
       Fide_No: '',
       Rtg_Int: '',
       Title: '',
       K: '',
-      Category: selectedCategory === 'all' ? (categories[0] || 'Open') : selectedCategory,
+      Category: defaultCat,
       rawName: 'NEW Player',
       rawSchool: '',
       flags: [],
     };
-    onRecordsChange([newRecord, ...records]);
-    setEditingPlayer(newRecord);
+    newRecord.flags = recalculateRecordFlags(
+      newRecord,
+      tournamentConfig.cutoffDate,
+      categories,
+      tournamentConfig
+    );
+    let nextRecords = [newRecord, ...records];
+    if (isTeam) {
+      nextRecords = assignTeamClubNumbers(nextRecords, true);
+    }
+    const inserted = nextRecords.find(r => r.id === newRecord.id) || newRecord;
+    onRecordsChange(nextRecords);
+    setEditingPlayer(inserted);
     setModalOpen(true);
   };
 
   return (
     <div style={{ padding: '12px 14px 80px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {/* Compact Tournament Mode & Cutoff Date Strip */}
+      <div
+        className="glass-panel"
+        style={{
+          padding: '8px 10px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
+          flexWrap: 'wrap',
+        }}
+      >
+        <div style={{ display: 'inline-flex', gap: 4 }}>
+          <button
+            type="button"
+            onClick={() => onSelectTournamentType('individual')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '4px 8px',
+              borderRadius: 6,
+              fontSize: 11,
+              fontWeight: 700,
+              background: !isTeam ? 'var(--accent-gold)' : 'var(--bg-secondary)',
+              color: !isTeam ? '#ffffff' : 'var(--text-muted)',
+            }}
+          >
+            <User size={11} />
+            Individual
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectTournamentType('team')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '4px 8px',
+              borderRadius: 6,
+              fontSize: 11,
+              fontWeight: 700,
+              background: isTeam ? 'var(--accent-emerald)' : 'var(--bg-secondary)',
+              color: isTeam ? '#ffffff' : 'var(--text-muted)',
+            }}
+          >
+            <Users size={11} />
+            Team
+          </button>
+        </div>
+
+        {!isTeam ? (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
+            <Calendar size={12} color="var(--accent-cyan)" />
+            <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Cutoff:</span>
+            <input
+              type="date"
+              value={tournamentConfig.cutoffDate}
+              onChange={e => {
+                if (e.target.value) onCutoffDateChange(e.target.value);
+              }}
+              style={{
+                fontSize: 11.5,
+                fontWeight: 700,
+                fontFamily: 'monospace',
+                background: 'var(--bg-secondary)',
+                border: '1px solid var(--border-color)',
+                borderRadius: 5,
+                padding: '2px 6px',
+                color: 'var(--text-main)',
+              }}
+            />
+          </div>
+        ) : (
+          <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent-emerald-dark)' }}>
+            {new Set(records.map(r => r.Clubnumber).filter(Boolean)).size} Teams • 1 Row/Player
+          </span>
+        )}
+      </div>
+
       {/* Search Bar */}
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        background: 'var(--bg-secondary)',
-        border: '1px solid var(--border-color)',
-        borderRadius: 'var(--radius-md)',
-        padding: '8px 12px',
-        gap: 8,
-      }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          background: 'var(--bg-secondary)',
+          border: '1px solid var(--border-color)',
+          borderRadius: 'var(--radius-md)',
+          padding: '8px 12px',
+          gap: 8,
+        }}
+      >
         <Search size={16} color="var(--text-muted)" />
         <input
           type="text"
           value={searchQuery}
           onChange={e => setSearchQuery(e.target.value)}
-          placeholder="Search by name, school, FIDE ID..."
+          placeholder="Search name, team/school, Club#, FIDE..."
           style={{
             background: 'transparent',
             border: 'none',
@@ -148,13 +289,15 @@ export const MobilePlayerList: React.FC<MobilePlayerListProps> = ({
 
       {/* Horizontal Category Chips */}
       {categories.length > 0 && (
-        <div style={{
-          display: 'flex',
-          gap: 6,
-          overflowX: 'auto',
-          paddingBottom: 4,
-          scrollbarWidth: 'none',
-        }}>
+        <div
+          style={{
+            display: 'flex',
+            gap: 6,
+            overflowX: 'auto',
+            paddingBottom: 4,
+            scrollbarWidth: 'none',
+          }}
+        >
           <button
             type="button"
             onClick={() => onSelectCategory('all')}
@@ -278,21 +421,23 @@ export const MobilePlayerList: React.FC<MobilePlayerListProps> = ({
               {/* Card Top Row: ID, Name, Quick Swap */}
               <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1 }}>
-                  <span style={{
-                    width: 26,
-                    height: 26,
-                    borderRadius: 6,
-                    background: 'var(--bg-secondary)',
-                    border: '1px solid var(--border-color)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: 11,
-                    fontWeight: 700,
-                    color: 'var(--text-dim)',
-                    fontFamily: 'monospace',
-                    flexShrink: 0,
-                  }}>
+                  <span
+                    style={{
+                      width: 26,
+                      height: 26,
+                      borderRadius: 6,
+                      background: 'var(--bg-secondary)',
+                      border: '1px solid var(--border-color)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: 'var(--text-dim)',
+                      fontFamily: 'monospace',
+                      flexShrink: 0,
+                    }}
+                  >
                     {record.ID_No}
                   </span>
 
@@ -301,18 +446,32 @@ export const MobilePlayerList: React.FC<MobilePlayerListProps> = ({
                       <span style={{ color: 'var(--accent-gold-dark)' }}>{record.LastName}</span>
                       {record.FirstName ? `, ${record.FirstName}` : ''}
                     </div>
-                    {record.Category && (
-                      <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>
-                        {record.Category}
-                      </span>
-                    )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      {record.Category && (
+                        <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>{record.Category}</span>
+                      )}
+                      {isTeam && record.boardLabel && (
+                        <span
+                          style={{
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: '0px 5px',
+                            borderRadius: 4,
+                            background: 'var(--accent-emerald-light)',
+                            color: 'var(--accent-emerald-dark)',
+                          }}
+                        >
+                          {record.boardLabel}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <button
                     type="button"
-                    onClick={(e) => handleQuickSwap(e, record)}
+                    onClick={e => handleQuickSwap(e, record)}
                     title="Quick swap Last and First name"
                     style={{
                       padding: '4px 6px',
@@ -335,30 +494,51 @@ export const MobilePlayerList: React.FC<MobilePlayerListProps> = ({
                 </div>
               </div>
 
-              {/* Card Mid Row: School & Birthday/FIDE */}
+              {/* Card Mid Row: School/Team, Birthday, Calculated Age, Club#, FIDE */}
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 11.5 }}>
                 {record.ClubName && (
-                  <span style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    color: 'var(--text-muted)',
-                  }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      color: 'var(--text-muted)',
+                    }}
+                  >
                     <School size={12} color="var(--accent-emerald)" />
                     {record.ClubName}
                   </span>
                 )}
 
                 {record.Birthday && (
-                  <span style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    color: 'var(--text-muted)',
-                    fontFamily: 'monospace',
-                  }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      color: 'var(--text-muted)',
+                      fontFamily: 'monospace',
+                    }}
+                  >
                     <Calendar size={12} color="var(--accent-cyan)" />
                     {record.Birthday}
+                  </span>
+                )}
+
+                {!isTeam && record.calculatedAgeLabel && (
+                  <span
+                    style={{
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      fontFamily: 'monospace',
+                      padding: '1px 6px',
+                      borderRadius: 4,
+                      background: '#f0f9ff',
+                      color: '#0369a1',
+                      border: '1px solid #bae6fd',
+                    }}
+                  >
+                    Age: {record.calculatedAgeLabel}
                   </span>
                 )}
 
@@ -369,33 +549,57 @@ export const MobilePlayerList: React.FC<MobilePlayerListProps> = ({
                 )}
 
                 {record.Clubnumber && (
-                  <span style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    fontSize: 10.5,
-                    fontWeight: 700,
-                    padding: '1px 6px',
-                    borderRadius: 4,
-                    color: record.isOverAge ? '#b91c1c' : (record.dobClubnumber && record.dobClubnumber !== record.Clubnumber ? '#b45309' : '#92400e'),
-                    background: record.isOverAge ? '#fee2e2' : (record.dobClubnumber && record.dobClubnumber !== record.Clubnumber ? '#fef3c7' : '#fffbeb'),
-                    border: '1px solid ' + (record.isOverAge ? '#fecdd3' : (record.dobClubnumber && record.dobClubnumber !== record.Clubnumber ? '#fde68a' : '#fef3c7')),
-                  }}>
-                    Club #{record.Clubnumber}
-                    {record.dobClubnumber && record.dobClubnumber !== record.Clubnumber && (
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      padding: '1px 6px',
+                      borderRadius: 4,
+                      color: record.isOverAge
+                        ? '#b91c1c'
+                        : !isTeam && record.dobClubnumber && record.dobClubnumber !== record.Clubnumber
+                        ? '#b45309'
+                        : isTeam
+                        ? '#065f46'
+                        : '#92400e',
+                      background: record.isOverAge
+                        ? '#fee2e2'
+                        : !isTeam && record.dobClubnumber && record.dobClubnumber !== record.Clubnumber
+                        ? '#fef3c7'
+                        : isTeam
+                        ? '#ecfdf5'
+                        : '#fffbeb',
+                      border:
+                        '1px solid ' +
+                        (record.isOverAge
+                          ? '#fecdd3'
+                          : !isTeam && record.dobClubnumber && record.dobClubnumber !== record.Clubnumber
+                          ? '#fde68a'
+                          : isTeam
+                          ? '#a7f3d0'
+                          : '#fef3c7'),
+                    }}
+                  >
+                    {isTeam ? 'Team' : 'Club'} #{record.Clubnumber}
+                    {!isTeam && record.dobClubnumber && record.dobClubnumber !== record.Clubnumber && (
                       <span style={{ opacity: 0.9, fontWeight: 800 }}>• DOB: #{record.dobClubnumber}</span>
                     )}
                   </span>
                 )}
 
                 {record.Fide_No && (
-                  <span style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    color: 'var(--accent-purple)',
-                    fontWeight: 600,
-                  }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      color: 'var(--accent-purple)',
+                      fontWeight: 600,
+                    }}
+                  >
                     <Award size={12} />
                     FIDE: {record.Fide_No} {record.Rtg_Int ? `(${record.Rtg_Int})` : ''}
                   </span>
@@ -413,8 +617,14 @@ export const MobilePlayerList: React.FC<MobilePlayerListProps> = ({
                         fontWeight: 700,
                         padding: '1px 6px',
                         borderRadius: 4,
-                        background: (f.includes('NIC') || f.includes('Over-age') || f.includes('Invalid')) ? 'var(--accent-rose-light)' : 'var(--accent-gold-light)',
-                        color: (f.includes('NIC') || f.includes('Over-age') || f.includes('Invalid')) ? 'var(--accent-rose-dark)' : 'var(--accent-gold-dark)',
+                        background:
+                          f.includes('NIC') || f.includes('Over-age') || f.includes('Invalid') || f.includes('Missing Team')
+                            ? 'var(--accent-rose-light)'
+                            : 'var(--accent-gold-light)',
+                        color:
+                          f.includes('NIC') || f.includes('Over-age') || f.includes('Invalid') || f.includes('Missing Team')
+                            ? 'var(--accent-rose-dark)'
+                            : 'var(--accent-gold-dark)',
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: 3,
@@ -442,6 +652,7 @@ export const MobilePlayerList: React.FC<MobilePlayerListProps> = ({
         }}
         onSave={handleSavePlayer}
         onDelete={handleDeletePlayer}
+        tournamentConfig={tournamentConfig}
       />
     </div>
   );

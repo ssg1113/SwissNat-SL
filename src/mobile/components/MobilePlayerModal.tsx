@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, ArrowLeftRight, Trash2, Check, User, School, Calendar, Award, AlertTriangle } from 'lucide-react';
-import type { NatRecord } from '../../core/types';
-import { recalculateRecordFlags } from '../../core/sanitizer';
+import type { NatRecord, TournamentConfig } from '../../core/types';
+import { recalculateRecordFlags, getClubNumberForCategory } from '../../core/sanitizer';
 
 interface MobilePlayerModalProps {
   player: NatRecord | null;
@@ -9,6 +9,7 @@ interface MobilePlayerModalProps {
   onClose: () => void;
   onSave: (updated: NatRecord) => void;
   onDelete: (id: string) => void;
+  tournamentConfig?: TournamentConfig;
 }
 
 export const MobilePlayerModal: React.FC<MobilePlayerModalProps> = ({
@@ -17,6 +18,7 @@ export const MobilePlayerModal: React.FC<MobilePlayerModalProps> = ({
   onClose,
   onSave,
   onDelete,
+  tournamentConfig,
 }) => {
   const [prevId, setPrevId] = useState<string | undefined>(player?.id);
   const [form, setForm] = useState<NatRecord>(() => (player ? { ...player } : ({} as NatRecord)));
@@ -28,34 +30,58 @@ export const MobilePlayerModal: React.FC<MobilePlayerModalProps> = ({
 
   if (!isOpen || !player) return null;
 
+  const isTeam = tournamentConfig?.tournamentType === 'team';
+  const cutoff = tournamentConfig?.cutoffDate;
+
+  const rebuildRecord = (next: NatRecord, changedField?: keyof NatRecord): NatRecord => {
+    const clone: NatRecord = { ...next };
+    if (!isTeam) {
+      if (changedField === 'Category') {
+        const autoClub = getClubNumberForCategory(clone.Category, clone.Sex);
+        if (autoClub) clone.Clubnumber = autoClub;
+      } else if (changedField === 'Sex' && clone.Category) {
+        const autoClub = getClubNumberForCategory(clone.Category, clone.Sex);
+        if (autoClub) clone.Clubnumber = autoClub;
+      }
+    }
+    clone.flags = recalculateRecordFlags(clone, cutoff, undefined, tournamentConfig);
+    if (
+      tournamentConfig?.autoAssignFromCutoff &&
+      (changedField === 'Birthday' || changedField === 'Sex') &&
+      clone.dobCategory
+    ) {
+      clone.Category = clone.dobCategory;
+      if (!isTeam && clone.dobClubnumber) {
+        clone.Clubnumber = clone.dobClubnumber;
+      }
+      clone.flags = recalculateRecordFlags(clone, cutoff, undefined, tournamentConfig);
+    }
+    return clone;
+  };
+
   const handleChange = (field: keyof NatRecord, value: any) => {
-    setForm(prev => {
-      const updated = { ...prev, [field]: value };
-      return recalculateRecordFlags(updated);
-    });
+    setForm(prev => rebuildRecord({ ...prev, [field]: value }, field));
   };
 
   const handleSwapNames = () => {
-    setForm(prev => {
-      const updated = {
+    setForm(prev =>
+      rebuildRecord({
         ...prev,
         LastName: prev.FirstName,
         FirstName: prev.LastName,
-      };
-      return recalculateRecordFlags(updated);
-    });
+      })
+    );
   };
 
   const handleApplyDobCategory = () => {
     if (!form.dobCategory && !form.dobClubnumber) return;
-    setForm(prev => {
-      const updated = {
+    setForm(prev =>
+      rebuildRecord({
         ...prev,
         Category: prev.dobCategory || prev.Category,
-        Clubnumber: prev.dobClubnumber || prev.Clubnumber,
-      };
-      return recalculateRecordFlags(updated);
-    });
+        Clubnumber: isTeam ? prev.Clubnumber : (prev.dobClubnumber || prev.Clubnumber),
+      })
+    );
   };
 
   const handleSave = () => {
@@ -69,6 +95,17 @@ export const MobilePlayerModal: React.FC<MobilePlayerModalProps> = ({
       onClose();
     }
   };
+
+  const showMismatchCard = Boolean(
+    form.flags?.some(
+      f =>
+        f.includes('Age Mismatch') ||
+        f.includes('Over-age') ||
+        f.includes('Under-age') ||
+        f.includes('Gender Mismatch')
+    ) ||
+      (!isTeam && form.dobClubnumber && form.dobClubnumber !== form.Clubnumber)
+  );
 
   return (
     <div style={{
@@ -109,6 +146,7 @@ export const MobilePlayerModal: React.FC<MobilePlayerModalProps> = ({
             </h3>
             <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               {form.Category || 'Open Division'}
+              {!isTeam && form.calculatedAgeFull ? ` • Age: ${form.calculatedAgeFull}` : ''}
             </span>
           </div>
 
@@ -197,11 +235,11 @@ export const MobilePlayerModal: React.FC<MobilePlayerModalProps> = ({
             </div>
           </div>
 
-          {/* School / Club Section */}
+          {/* School / Club / Team Section */}
           <div>
             <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 }}>
               <School size={14} color="var(--accent-emerald)" />
-              School / Chess Club:
+              {isTeam ? 'School / Team Name:' : 'School / Chess Club:'}
             </label>
             <input
               type="text"
@@ -228,6 +266,11 @@ export const MobilePlayerModal: React.FC<MobilePlayerModalProps> = ({
                 className="cell-input font-mono"
                 style={{ width: '100%', padding: '8px 10px' }}
               />
+              {!isTeam && form.calculatedAgeFull && (
+                <div style={{ fontSize: 10.5, color: 'var(--accent-cyan-dark)', fontWeight: 700, marginTop: 3 }}>
+                  Age on {cutoff}: {form.calculatedAgeFull}
+                </div>
+              )}
             </div>
 
             <div>
@@ -275,8 +318,8 @@ export const MobilePlayerModal: React.FC<MobilePlayerModalProps> = ({
 
           {/* Age Category & Club Number Section */}
           <div style={{
-            background: form.dobClubnumber && form.dobClubnumber !== form.Clubnumber ? 'rgba(245, 158, 11, 0.08)' : 'var(--bg-secondary)',
-            border: `1px solid ${form.dobClubnumber && form.dobClubnumber !== form.Clubnumber ? 'rgba(245, 158, 11, 0.4)' : 'var(--border-color)'}`,
+            background: showMismatchCard ? 'rgba(245, 158, 11, 0.08)' : 'var(--bg-secondary)',
+            border: `1px solid ${showMismatchCard ? 'rgba(245, 158, 11, 0.4)' : 'var(--border-color)'}`,
             borderRadius: 'var(--radius-md)',
             padding: 12,
             display: 'flex',
@@ -300,20 +343,20 @@ export const MobilePlayerModal: React.FC<MobilePlayerModalProps> = ({
 
               <div>
                 <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: 2 }}>
-                  Club Number:
+                  {isTeam ? 'Team Club#:' : 'Club Number:'}
                 </label>
                 <input
                   type="text"
                   value={form.Clubnumber}
                   onChange={e => handleChange('Clubnumber', e.target.value)}
-                  placeholder="e.g. 112"
+                  placeholder={isTeam ? 'e.g. 1501' : 'e.g. 112'}
                   className="cell-input font-mono"
                   style={{ width: '100%', padding: '8px 10px', fontWeight: 700 }}
                 />
               </div>
             </div>
 
-            {form.dobClubnumber && form.dobClubnumber !== form.Clubnumber && (
+            {showMismatchCard && (
               <div style={{
                 background: form.isOverAge ? 'rgba(239, 68, 68, 0.12)' : 'rgba(245, 158, 11, 0.14)',
                 border: `1px solid ${form.isOverAge ? 'rgba(239, 68, 68, 0.3)' : 'rgba(245, 158, 11, 0.35)'}`,
@@ -323,35 +366,37 @@ export const MobilePlayerModal: React.FC<MobilePlayerModalProps> = ({
                 flexDirection: 'column',
                 gap: 6,
               }}>
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 11, color: form.isOverAge ? 'var(--accent-rose-dark)' : 'var(--accent-amber-dark)' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 11, color: form.isOverAge ? 'var(--accent-rose-dark)' : '#92400e' }}>
                   <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
                   <div>
                     <div style={{ fontWeight: 700 }}>
-                      {form.isOverAge ? 'Over-Age for Category' : 'Age Category Discrepancy'}
+                      {form.isOverAge ? 'Over-Age on Cutoff Date' : 'Cutoff Age Discrepancy'}
                     </div>
                     <div style={{ fontSize: 10, marginTop: 2, opacity: 0.9 }}>
-                      {form.ageMismatchReason || `DOB suggests: ${form.dobCategory || 'Standard'} (Club #${form.dobClubnumber})`}
+                      {form.ageMismatchReason || `Cutoff suggests: ${form.dobCategory || 'Standard'}`}
                     </div>
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleApplyDobCategory}
-                  style={{
-                    alignSelf: 'flex-start',
-                    fontSize: 11,
-                    fontWeight: 700,
-                    padding: '4px 10px',
-                    borderRadius: 6,
-                    background: form.isOverAge ? 'var(--accent-rose-light)' : 'var(--accent-amber-light)',
-                    color: form.isOverAge ? 'var(--accent-rose-dark)' : 'var(--accent-amber-dark)',
-                    border: `1px solid ${form.isOverAge ? 'var(--accent-rose-border)' : 'var(--accent-amber-border)'}`,
-                    cursor: 'pointer',
-                  }}
-                >
-                  Sync to DOB Group (#{form.dobClubnumber})
-                </button>
+                {form.dobCategory && (
+                  <button
+                    type="button"
+                    onClick={handleApplyDobCategory}
+                    style={{
+                      alignSelf: 'flex-start',
+                      fontSize: 11,
+                      fontWeight: 700,
+                      padding: '4px 10px',
+                      borderRadius: 6,
+                      background: form.isOverAge ? 'var(--accent-rose-light)' : '#fef3c7',
+                      color: form.isOverAge ? 'var(--accent-rose-dark)' : '#92400e',
+                      border: `1px solid ${form.isOverAge ? 'var(--accent-rose-border)' : '#fde68a'}`,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Sync to {form.dobCategory}
+                  </button>
+                )}
               </div>
             )}
           </div>

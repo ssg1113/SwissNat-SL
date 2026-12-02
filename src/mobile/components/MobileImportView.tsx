@@ -10,6 +10,7 @@ import {
   RefreshCw,
   ExternalLink,
   X,
+  Lock,
 } from 'lucide-react';
 import { SAMPLE_GOOGLE_FORM_DATA } from '../../core/sampleData';
 import {
@@ -20,7 +21,16 @@ import {
   parseSheetText,
   parseWorkbookBuffer,
 } from '../../core/sheetImport';
-import type { RawPlayerRow, NatRecord, ColumnMapping, SplitMode } from '../../core/types';
+import { TournamentSetupCard } from '../../shared/components/TournamentSetupCard';
+import type {
+  RawPlayerRow,
+  NatRecord,
+  ColumnMapping,
+  SplitMode,
+  TournamentType,
+  AgeGroupPreset,
+  TournamentConfig,
+} from '../../core/types';
 
 interface MobileImportViewProps {
   onRecordsImported: (records: NatRecord[], rawData: RawPlayerRow[], mapping: ColumnMapping) => void;
@@ -28,6 +38,16 @@ interface MobileImportViewProps {
   currentRecords: NatRecord[];
   onGoToPlayers: () => void;
   onNotify?: (msg: string) => void;
+  selectedTournamentType: TournamentType | null;
+  cutoffDate: string;
+  ageGroupPreset: AgeGroupPreset;
+  autoAssignFromCutoff: boolean;
+  tournamentConfig: TournamentConfig;
+  isSetupComplete: boolean;
+  onSelectTournamentType: (type: TournamentType) => void;
+  onCutoffDateChange: (date: string) => void;
+  onAgeGroupPresetChange: (preset: AgeGroupPreset) => void;
+  onAutoAssignChange: (autoAssign: boolean) => void;
 }
 
 export const MobileImportView: React.FC<MobileImportViewProps> = ({
@@ -36,6 +56,16 @@ export const MobileImportView: React.FC<MobileImportViewProps> = ({
   currentRecords,
   onGoToPlayers,
   onNotify,
+  selectedTournamentType,
+  cutoffDate,
+  ageGroupPreset,
+  autoAssignFromCutoff,
+  tournamentConfig,
+  isSetupComplete,
+  onSelectTournamentType,
+  onCutoffDateChange,
+  onAgeGroupPresetChange,
+  onAutoAssignChange,
 }) => {
   const [googleUrl, setGoogleUrl] = useState('');
   const [pasteText, setPasteText] = useState('');
@@ -47,12 +77,35 @@ export const MobileImportView: React.FC<MobileImportViewProps> = ({
   const linkInfo = trimmedUrl ? parseGoogleSheetLink(trimmedUrl) : null;
   const showLinkHint = trimmedUrl.length > 8 && !linkInfo;
 
+  const ensureSetupComplete = (): boolean => {
+    if (!isSetupComplete) {
+      setErrorMsg(
+        selectedTournamentType === 'individual'
+          ? 'Please enter the Age Cutoff Date in Step 1 first.'
+          : 'Please select Individual or Team Event in Step 1 first.'
+      );
+      return false;
+    }
+    return true;
+  };
+
   const processRows = (rawRows: any[], sourceLabel: string) => {
+    if (!ensureSetupComplete()) return;
     try {
-      const { records, rows, mapping } = buildRecordsFromRows(rawRows, splitMode);
+      const { records, rows, mapping, wasWideTeamSheet, teamCount } = buildRecordsFromRows(
+        rawRows,
+        splitMode,
+        undefined,
+        tournamentConfig.cutoffDate,
+        tournamentConfig
+      );
       setErrorMsg(null);
       onRecordsImported(records, rows, mapping);
-      onNotify?.(`Loaded ${records.length} players from ${sourceLabel}!`);
+      if (wasWideTeamSheet) {
+        onNotify?.(`Expanded ${teamCount} teams into ${records.length} players!`);
+      } else {
+        onNotify?.(`Loaded ${records.length} players from ${sourceLabel}!`);
+      }
       onGoToPlayers();
     } catch (err: any) {
       setErrorMsg(err.message || 'No valid rows found.');
@@ -64,15 +117,19 @@ export const MobileImportView: React.FC<MobileImportViewProps> = ({
     const file = input.files?.[0];
     if (!file) return;
 
+    if (!ensureSetupComplete()) {
+      input.value = '';
+      return;
+    }
+
     setErrorMsg(null);
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = evt => {
       try {
         processRows(parseWorkbookBuffer(evt.target?.result as ArrayBuffer), file.name);
       } catch (err: any) {
         setErrorMsg(`Failed to parse file: ${err.message || 'Unknown error'}`);
       } finally {
-        // Allow re-selecting the same file
         input.value = '';
       }
     };
@@ -80,6 +137,7 @@ export const MobileImportView: React.FC<MobileImportViewProps> = ({
   };
 
   const handleProcessPaste = () => {
+    if (!ensureSetupComplete()) return;
     if (!pasteText.trim()) return;
     try {
       const rows = parseSheetText(pasteText);
@@ -107,9 +165,9 @@ export const MobileImportView: React.FC<MobileImportViewProps> = ({
 
   const handleFetchGoogleSheet = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    if (!ensureSetupComplete()) return;
     if (!trimmedUrl || loadingSheet) return;
 
-    // Hide the on-screen keyboard
     (document.activeElement as HTMLElement | null)?.blur?.();
 
     setLoadingSheet(true);
@@ -134,23 +192,27 @@ export const MobileImportView: React.FC<MobileImportViewProps> = ({
     <div style={{ padding: '16px 14px 80px', display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Current Records Quick Banner */}
       {currentRecords.length > 0 && (
-        <div style={{
-          background: 'var(--accent-emerald-light)',
-          border: '1px solid var(--accent-emerald-border)',
-          borderRadius: 'var(--radius-md)',
-          padding: '12px 14px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-        }}>
+        <div
+          style={{
+            background: 'var(--accent-emerald-light)',
+            border: '1px solid var(--accent-emerald-border)',
+            borderRadius: 'var(--radius-md)',
+            padding: '12px 14px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <CheckCircle2 size={18} color="var(--accent-emerald-dark)" />
             <div>
               <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-emerald-dark)' }}>
-                {currentRecords.length} Players Active
+                {currentRecords.length} Players Active ({tournamentConfig.tournamentType === 'team' ? 'Team' : 'Individual'})
               </div>
               <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>
-                Ready for Swiss-Manager export
+                {tournamentConfig.tournamentType === 'team'
+                  ? `${new Set(currentRecords.map(r => r.Clubnumber).filter(Boolean)).size} Teams • Ready for Swiss-Manager`
+                  : `Cutoff: ${tournamentConfig.cutoffDate} • Ready for Swiss-Manager`}
               </div>
             </div>
           </div>
@@ -173,6 +235,19 @@ export const MobileImportView: React.FC<MobileImportViewProps> = ({
           </button>
         </div>
       )}
+
+      {/* STEP 1: Tournament Type & Cutoff Date Setup */}
+      <TournamentSetupCard
+        selectedType={selectedTournamentType}
+        cutoffDate={cutoffDate}
+        ageGroupPreset={ageGroupPreset}
+        autoAssignFromCutoff={autoAssignFromCutoff}
+        onSelectType={onSelectTournamentType}
+        onCutoffDateChange={onCutoffDateChange}
+        onAgeGroupPresetChange={onAgeGroupPresetChange}
+        onAutoAssignChange={onAutoAssignChange}
+        compact
+      />
 
       {/* Error alert */}
       {errorMsg && (
@@ -216,295 +291,367 @@ export const MobileImportView: React.FC<MobileImportViewProps> = ({
         </div>
       )}
 
-      {/* Primary Action 1: Upload File */}
-      <label
-        htmlFor="mobile-file-input"
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: '24px 16px',
-          borderRadius: 'var(--radius-lg)',
-          border: '2px dashed var(--accent-gold)',
-          background: 'var(--bg-card)',
-          cursor: 'pointer',
-          textAlign: 'center',
-          gap: 8,
-        }}
-      >
-        <div style={{
-          width: 48,
-          height: 48,
-          borderRadius: '50%',
-          background: 'var(--accent-gold-light)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: 'var(--accent-gold-dark)',
-        }}>
-          <UploadCloud size={24} />
-        </div>
-        <div>
-          <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-main)' }}>
-            Choose Excel / CSV File
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-            Supports .xlsx, .xls, .csv from tournament registrations
-          </div>
-        </div>
-        <input
-          id="mobile-file-input"
-          type="file"
-          accept=".xlsx,.xls,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
-          onChange={handleFileUpload}
-          style={{ display: 'none' }}
-        />
-      </label>
-
-      {/* Primary Action 2: Google Sheets Link */}
-      <form
-        onSubmit={handleFetchGoogleSheet}
-        className="glass-panel"
-        style={{
-          padding: 14,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 10,
-          border: '1px solid var(--accent-cyan-border, var(--border-color))',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div style={{
-            width: 36,
-            height: 36,
-            borderRadius: 'var(--radius-md)',
-            background: 'var(--accent-cyan-light)',
-            color: 'var(--accent-cyan-dark)',
+      {/* Step 2 Lock Notice */}
+      {!isSetupComplete && (
+        <div
+          style={{
             display: 'flex',
             alignItems: 'center',
+            gap: 8,
+            padding: '10px 12px',
+            borderRadius: 'var(--radius-md)',
+            background: '#fffbeb',
+            border: '1px solid #fde68a',
+            color: '#92400e',
+            fontSize: 12,
+            fontWeight: 600,
+          }}
+        >
+          <Lock size={15} style={{ flexShrink: 0 }} />
+          <span>
+            {selectedTournamentType === 'individual'
+              ? 'Enter the Age Cutoff Date in Step 1 above to unlock import.'
+              : 'Select Individual or Team Event in Step 1 above to unlock import.'}
+          </span>
+        </div>
+      )}
+
+      {/* STEP 2: Import Methods */}
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 14,
+          opacity: isSetupComplete ? 1 : 0.5,
+          pointerEvents: isSetupComplete ? 'auto' : 'none',
+        }}
+      >
+        {/* Primary Action 1: Upload File */}
+        <label
+          htmlFor="mobile-file-input"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
             justifyContent: 'center',
-            flexShrink: 0,
-          }}>
-            <LinkIcon size={18} />
+            padding: '24px 16px',
+            borderRadius: 'var(--radius-lg)',
+            border: '2px dashed var(--accent-gold)',
+            background: 'var(--bg-card)',
+            cursor: isSetupComplete ? 'pointer' : 'not-allowed',
+            textAlign: 'center',
+            gap: 8,
+          }}
+        >
+          <div
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: '50%',
+              background: 'var(--accent-gold-light)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: 'var(--accent-gold-dark)',
+            }}
+          >
+            <UploadCloud size={24} />
           </div>
           <div>
-            <label
-              htmlFor="mobile-google-sheet-url"
-              style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-main)', display: 'block' }}
-            >
-              Google Sheets Link
-            </label>
-            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-              Paste the Google Form responses sheet link
+            <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-main)' }}>
+              Choose Excel / CSV File
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+              {selectedTournamentType === 'team'
+                ? '1-row-per-team (Player 1..7) or 1-row-per-player .xlsx / .csv'
+                : 'Calculates Age = Cutoff − DOB & assigns Club#'}
             </div>
           </div>
-        </div>
-
-        <div style={{ position: 'relative' }}>
           <input
-            id="mobile-google-sheet-url"
-            name="googleSheetUrl"
-            type="url"
-            inputMode="url"
-            enterKeyHint="go"
-            autoComplete="off"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            placeholder="https://docs.google.com/spreadsheets/d/..."
-            value={googleUrl}
-            onChange={e => setGoogleUrl(e.target.value)}
-            disabled={loadingSheet}
-            style={{
-              width: '100%',
-              boxSizing: 'border-box',
-              // 16px prevents iOS Safari from zooming in when the field is focused
-              fontSize: 16,
-              padding: '11px 40px 11px 12px',
-              borderRadius: 'var(--radius-md)',
-              border: `1px solid ${showLinkHint ? 'var(--accent-rose-border)' : 'var(--border-color)'}`,
-              background: 'var(--bg-secondary)',
-              color: 'var(--text-main)',
-              outline: 'none',
-            }}
+            id="mobile-file-input"
+            type="file"
+            accept=".xlsx,.xls,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+            onChange={handleFileUpload}
+            disabled={!isSetupComplete}
+            style={{ display: 'none' }}
           />
-          {googleUrl && !loadingSheet && (
-            <button
-              type="button"
-              aria-label="Clear link"
-              onClick={() => setGoogleUrl('')}
+        </label>
+
+        {/* Primary Action 2: Google Sheets Link */}
+        <form
+          onSubmit={handleFetchGoogleSheet}
+          className="glass-panel"
+          style={{
+            padding: 14,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+            border: '1px solid var(--accent-cyan-border, var(--border-color))',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div
               style={{
-                position: 'absolute',
-                right: 6,
-                top: '50%',
-                transform: 'translateY(-50%)',
-                width: 30,
-                height: 30,
+                width: 36,
+                height: 36,
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--accent-cyan-light)',
+                color: 'var(--accent-cyan-dark)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                background: 'transparent',
-                border: 'none',
-                color: 'var(--text-muted)',
-                cursor: 'pointer',
+                flexShrink: 0,
               }}
             >
-              <X size={16} />
-            </button>
-          )}
-        </div>
-
-        {showLinkHint && (
-          <div style={{ fontSize: 11.5, color: 'var(--accent-rose-dark)' }}>
-            That isn't a Google Sheets link. In Google Sheets tap <strong>Share → Copy link</strong>.
+              <LinkIcon size={18} />
+            </div>
+            <div>
+              <label
+                htmlFor="mobile-google-sheet-url"
+                style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-main)', display: 'block' }}
+              >
+                Google Sheets Link
+              </label>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                Paste the Google Form responses sheet link
+              </div>
+            </div>
           </div>
-        )}
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 8 }}>
-          <button
-            id="mobile-paste-link-btn"
-            type="button"
-            onClick={handlePasteLinkFromClipboard}
-            disabled={loadingSheet}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-              padding: '10px 12px',
-              fontSize: 13,
-              fontWeight: 700,
-              borderRadius: 'var(--radius-md)',
-              background: 'var(--bg-secondary)',
-              border: '1px solid var(--border-color)',
-              color: 'var(--text-main)',
-              cursor: 'pointer',
-            }}
-          >
-            <ClipboardPaste size={15} />
-            Paste
-          </button>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+              <input
+                id="mobile-google-sheet-url"
+                type="url"
+                inputMode="url"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="go"
+                value={googleUrl}
+                onChange={e => {
+                  setGoogleUrl(e.target.value);
+                  if (errorMsg) setErrorMsg(null);
+                }}
+                placeholder="https://docs.google.com/spreadsheets/d/..."
+                disabled={!isSetupComplete}
+                style={{
+                  width: '100%',
+                  padding: googleUrl ? '10px 32px 10px 12px' : '10px 12px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: `1px solid ${showLinkHint ? 'var(--accent-rose-border)' : 'var(--border-color)'}`,
+                  background: 'var(--bg-secondary)',
+                  color: 'var(--text-main)',
+                  fontSize: 16,
+                  boxSizing: 'border-box',
+                }}
+              />
+              {googleUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGoogleUrl('');
+                    setErrorMsg(null);
+                  }}
+                  aria-label="Clear link"
+                  style={{
+                    position: 'absolute',
+                    right: 6,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    width: 24,
+                    height: 24,
+                    borderRadius: '50%',
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--text-dim)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+
+            {!googleUrl && (
+              <button
+                type="button"
+                onClick={handlePasteLinkFromClipboard}
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--border-color)',
+                  background: 'var(--bg-secondary)',
+                  color: 'var(--text-main)',
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  flexShrink: 0,
+                  cursor: 'pointer',
+                }}
+              >
+                <ClipboardPaste size={15} />
+                Paste
+              </button>
+            )}
+          </div>
+
+          {showLinkHint && (
+            <div style={{ fontSize: 11.5, color: 'var(--accent-rose-dark)' }}>
+              Paste a full <strong>docs.google.com/spreadsheets</strong> link.
+            </div>
+          )}
 
           <button
-            id="mobile-fetch-sheet-btn"
             type="submit"
-            disabled={!trimmedUrl || loadingSheet}
+            disabled={!linkInfo || loadingSheet || !isSetupComplete}
             style={{
+              width: '100%',
+              padding: '11px',
+              borderRadius: 'var(--radius-sm)',
+              border: 'none',
+              background: linkInfo && isSetupComplete ? 'var(--accent-cyan)' : 'var(--border-color)',
+              color: '#ffffff',
+              fontWeight: 700,
+              fontSize: 13.5,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               gap: 6,
-              padding: '10px 12px',
-              fontSize: 13,
-              fontWeight: 700,
-              borderRadius: 'var(--radius-md)',
-              border: 'none',
-              color: '#ffffff',
-              background: !trimmedUrl ? 'var(--border-color)' : 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
-              cursor: !trimmedUrl || loadingSheet ? 'not-allowed' : 'pointer',
+              cursor: linkInfo && !loadingSheet && isSetupComplete ? 'pointer' : 'not-allowed',
             }}
           >
             {loadingSheet ? (
               <>
-                <RefreshCw size={15} className="animate-spin" />
-                Loading sheet...
+                <RefreshCw size={15} className="animate-spin" /> Loading Sheet...
               </>
             ) : (
               <>
-                <Sparkles size={15} />
-                Load &amp; Clean Players
+                <Sparkles size={15} /> Import from Google Sheets
               </>
             )}
           </button>
+
+          <div style={{ fontSize: 11, color: 'var(--text-dim)', lineHeight: 1.4 }}>
+            In Google Sheets: tap <strong>Share → Anyone with the link (Viewer)</strong>, then copy the link.
+          </div>
+        </form>
+
+        {/* Secondary Action 3: Paste Spreadsheet Text */}
+        <div className="glass-panel" style={{ padding: 14 }}>
+          <button
+            type="button"
+            onClick={() => setPasteOpen(!pasteOpen)}
+            style={{
+              width: '100%',
+              background: 'none',
+              border: 'none',
+              padding: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              cursor: 'pointer',
+              color: 'var(--text-main)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 'var(--radius-md)',
+                  background: 'var(--accent-emerald-light)',
+                  color: 'var(--accent-emerald-dark)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Clipboard size={18} />
+              </div>
+              <div style={{ textAlign: 'left' }}>
+                <div style={{ fontSize: 14, fontWeight: 700 }}>Paste Copied Rows</div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  Copy cells from Sheets / Excel &amp; paste
+                </div>
+              </div>
+            </div>
+            <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent-gold)' }}>
+              {pasteOpen ? 'Hide' : 'Open'}
+            </span>
+          </button>
+
+          {pasteOpen && (
+            <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <textarea
+                value={pasteText}
+                onChange={e => setPasteText(e.target.value)}
+                placeholder="Paste copied rows including the header row here..."
+                rows={5}
+                style={{
+                  width: '100%',
+                  padding: 10,
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--border-color)',
+                  background: 'var(--bg-secondary)',
+                  color: 'var(--text-main)',
+                  fontSize: 16,
+                  fontFamily: 'monospace',
+                  resize: 'vertical',
+                  boxSizing: 'border-box',
+                }}
+              />
+              <button
+                type="button"
+                onClick={handleProcessPaste}
+                disabled={!pasteText.trim() || !isSetupComplete}
+                style={{
+                  width: '100%',
+                  padding: '10px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: 'none',
+                  background: pasteText.trim() && isSetupComplete ? 'var(--accent-emerald)' : 'var(--border-color)',
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  fontSize: 13,
+                  cursor: pasteText.trim() && isSetupComplete ? 'pointer' : 'not-allowed',
+                }}
+              >
+                Process Pasted Data
+              </button>
+            </div>
+          )}
         </div>
 
-        <div style={{ fontSize: 11, color: 'var(--text-dim)', lineHeight: 1.4 }}>
-          Sheet access must be <strong>"Anyone with the link" (Viewer)</strong>. A link to a specific tab (<code>#gid=</code>) loads that tab.
-        </div>
-      </form>
-
-      {/* Secondary Actions */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-        {/* Paste from Clipboard */}
-        <button
-          type="button"
-          onClick={() => setPasteOpen(!pasteOpen)}
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '14px 10px',
-            borderRadius: 'var(--radius-md)',
-            background: 'var(--bg-secondary)',
-            border: '1px solid var(--border-color)',
-            color: 'var(--text-main)',
-            gap: 6,
-            cursor: 'pointer',
-          }}
-        >
-          <Clipboard size={18} color="var(--accent-purple)" />
-          <span style={{ fontSize: 12, fontWeight: 700 }}>Paste Rows</span>
-        </button>
-
-        {/* Load Sample Data */}
+        {/* Demo / Test Sample Data */}
         <button
           type="button"
           onClick={handleLoadSample}
+          disabled={!isSetupComplete}
           style={{
+            padding: '12px',
+            borderRadius: 'var(--radius-md)',
+            border: '1px solid var(--accent-gold-border)',
+            background: 'var(--accent-gold-light)',
+            color: 'var(--accent-gold-dark)',
+            fontWeight: 700,
+            fontSize: 13,
             display: 'flex',
-            flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: '14px 10px',
-            borderRadius: 'var(--radius-md)',
-            background: 'var(--bg-secondary)',
-            border: '1px solid var(--border-color)',
-            color: 'var(--text-main)',
-            gap: 6,
-            cursor: 'pointer',
+            gap: 8,
+            cursor: isSetupComplete ? 'pointer' : 'not-allowed',
           }}
         >
-          <Sparkles size={18} color="var(--accent-gold)" />
-          <span style={{ fontSize: 12, fontWeight: 700 }}>Sample Data</span>
+          <Sparkles size={16} />
+          Load Sri Lankan Sample Tournament (15 Players)
         </button>
       </div>
-
-      {/* Paste Collapsible Area */}
-      {pasteOpen && (
-        <div className="glass-panel" style={{ padding: 14 }}>
-          <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-main)', marginBottom: 6 }}>
-            Paste Spreadsheet Rows:
-          </div>
-          <textarea
-            rows={5}
-            value={pasteText}
-            onChange={e => setPasteText(e.target.value)}
-            placeholder={'Name\tSchool\tBirthday\tFIDE ID\nK G Banuja\tAnanda College\t20120514\t9931234'}
-            className="cell-input font-mono"
-            style={{ width: '100%', padding: 8, fontSize: 16, resize: 'vertical' }}
-          />
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
-            <button
-              type="button"
-              onClick={handleProcessPaste}
-              style={{
-                padding: '6px 14px',
-                fontSize: 12,
-                fontWeight: 700,
-                borderRadius: 'var(--radius-sm)',
-                background: 'var(--accent-gold)',
-                color: '#ffffff',
-                border: 'none',
-                cursor: 'pointer',
-              }}
-            >
-              Process Pasted Rows
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Star, Download } from 'lucide-react';
+import { Star } from 'lucide-react';
 
 interface WebFooterProps {
   onOpenInstall?: () => void;
@@ -22,7 +22,7 @@ const GithubIcon = ({ size = 14 }: { size?: number }) => (
   </svg>
 );
 
-export const WebFooter: React.FC<WebFooterProps> = ({ onOpenInstall }) => {
+export const WebFooter: React.FC<WebFooterProps> = () => {
   const currentYear = new Date().getFullYear();
   const repoUrl = 'https://github.com/ssg1113/SwissNat-SL';
   const authorUrl = 'https://github.com/ssg1113';

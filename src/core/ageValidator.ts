@@ -1,33 +1,25 @@
 /**
- * SwissNat SL - Chess Age Category & Birthday Validator
- * 
- * In official FIDE and CFSL (Chess Federation of Sri Lanka) tournaments,
- * player age category eligibility is determined as of January 1st of the
- * tournament year.
- * 
- * Rules:
- * - "Under X" (e.g. Under 06, 08, 10, 12, 14, 16, 18, 20):
- *   Player must not have reached age X before January 1 of the tournament year.
- *   Eligible if TurningAge (TournamentYear - BirthYear) <= X.
- *   If TurningAge > X, player is strictly OVER-AGE for that category.
- * 
- * - "Over X" (e.g. Over 11 Open, Over 13 Open/Boys):
- *   Player must have reached age X, so TurningAge >= X.
- *   If TurningAge < X, player is UNDER-AGE for that Over category.
- * 
- * - "Open Category":
- *   Open to players of any age.
- * 
- * - Club Numbers:
- *   - Under X Boys/Open: ${X}1 (e.g. Under 08 Boys -> 81, Under 10 -> 101)
- *   - Under X Girls: ${X}2 (e.g. Under 08 Girls -> 82, Under 10 -> 102)
- *   - Over X Boys/Open: 200 + X + 1 (e.g. Over 11 -> 212, Over 13 -> 214)
- *   - Over X Girls: 200 + X + 2 (e.g. Over 11 -> 213, Over 13 -> 215)
- *   - Open Boys: 1, Open Girls: 2
- *   - Event suffix (optional 3rd/4th digit): Blitz -> 1, Rapid -> 2, Both -> 3
+ * SwissNat SL - Chess Age Category, Cutoff Date & Birthday Validator
+ *
+ * Supports both:
+ * 1. User-specified Cutoff Date:
+ *    Age = Cutoff Date - Player's Birthday
+ *    - Player is eligible for "Under X" if their exact age on the cutoff date
+ *      is <= X years, 0 months, 0 days (e.g., 10y 0m 0d fits Under 10; 10y 0m 1d moves to next group).
+ *    - When Cutoff Date is YYYY-01-01, this is 100% identical to the official FIDE / CFSL Jan 1st rule.
+ *
+ * 2. Configurable Age Group Presets:
+ *    - Even brackets (FIDE / CFSL standard): Under 06, 08, 10, 12, 14, 16, 18, 20, Open
+ *    - Odd brackets (Sri Lanka Schools / Team standard): Under 07, 09, 11, 13, 15, 17, 19, Open
+ *    - Auto-detection from imported sheet categories
+ *
+ * 3. Individual & Team Event Club Numbers (Swiss-Manager max 4 digits):
+ *    - Individual: Under X Boys/Open -> ${X}1, Girls -> ${X}2 (+ optional Blitz/Rapid/Both digit)
+ *    - Team: Division prefix * 100 + team sequence (e.g. U15 Boys -> 1501, 1502...; U15 Girls -> 6501, 6502...)
  */
 
 import { getClubNumberForCategory } from './sanitizer';
+import type { AgeGroupPreset } from './types';
 
 export interface CategoryInfo {
   type: 'under' | 'over' | 'open';
@@ -35,6 +27,37 @@ export interface CategoryInfo {
   isGirl: boolean;
   eventDigit: string;
   rawEventText: string;
+}
+
+export interface CutoffAgeDetails {
+  birthYear: number;
+  birthMonth: number;
+  birthDay: number;
+  cutoffDate: string; // Normalized YYYY-MM-DD
+  cutoffYear: number;
+  cutoffMonth: number;
+  cutoffDay: number;
+  /** Completed full years as of the cutoff date (Age = Cutoff Date - Birthday) */
+  years: number;
+  /** Remaining months (0-11) after completed years */
+  months: number;
+  /** Remaining days (0-30) after completed months */
+  days: number;
+  /**
+   * Effective Under-X integer age threshold:
+   * - If exact age on cutoff date is Y years, 0 months, 0 days -> Y (eligible for Under Y)
+   * - If exact age on cutoff date is Y years + (>=1 day) -> Y + 1 (eligible for Under Y+1 or higher)
+   * When cutoffDate is YYYY-01-01, effectiveAge === YYYY - birthYear (turningAge).
+   */
+  effectiveAge: number;
+  /** Alias for effectiveAge (maintained for FIDE Jan 1st compatibility) */
+  turningAge: number;
+  /** Completed years on cutoff date (alias for years, maintained for compatibility) */
+  ageOnJan1: number;
+  /** Compact human-readable age string, e.g. "9y 7m" */
+  shortLabel: string;
+  /** Full human-readable age string, e.g. "9y 7m 20d" */
+  fullLabel: string;
 }
 
 export interface AgeValidationResult {
@@ -45,10 +68,90 @@ export interface AgeValidationResult {
   isGenderMismatch: boolean;
   turningAge: number | null;
   ageOnJan1: number | null;
+  calculatedAgeYears: number | null;
+  calculatedAgeLabel: string;
+  calculatedAgeFull: string;
+  effectiveAge: number | null;
+  cutoffDate: string;
   expectedCategory: string;
   expectedClubNumber: string;
   inputClubNumber: string;
   reason?: string;
+}
+
+export const EVEN_AGE_BRACKETS = [6, 8, 10, 12, 14, 16, 18, 20] as const;
+export const ODD_AGE_BRACKETS = [7, 9, 11, 13, 15, 17, 19] as const;
+
+/**
+ * Parses a date string (YYYY-MM-DD, YYYYMMDD, YYYY/MM/DD, MM/DD/YYYY, DD/MM/YYYY) into calendar parts.
+ */
+export function parseDateParts(dateStr: string): {
+  year: number;
+  month: number;
+  day: number;
+  iso: string;
+} | null {
+  if (!dateStr || typeof dateStr !== 'string') return null;
+  const trimmed = dateStr.trim().split('T')[0].trim();
+  if (!trimmed) return null;
+
+  let year = 0;
+  let month = 0;
+  let day = 0;
+
+  if (/^\d{8}$/.test(trimmed)) {
+    year = parseInt(trimmed.substring(0, 4), 10);
+    month = parseInt(trimmed.substring(4, 6), 10);
+    day = parseInt(trimmed.substring(6, 8), 10);
+  } else {
+    const normalized = trimmed.replace(/[.-]/g, '/');
+    const parts = normalized.split('/');
+    if (parts.length === 3) {
+      if (parts[0].length === 4) {
+        year = parseInt(parts[0], 10);
+        month = parseInt(parts[1], 10);
+        day = parseInt(parts[2], 10);
+      } else if (parts[2].length === 4) {
+        year = parseInt(parts[2], 10);
+        const p0 = parseInt(parts[0], 10);
+        const p1 = parseInt(parts[1], 10);
+        if (p0 > 12) {
+          day = p0;
+          month = p1;
+        } else {
+          month = p0;
+          day = p1;
+        }
+      }
+    }
+  }
+
+  if (isNaN(year) || year < 1900 || year > 2100) return null;
+  if (isNaN(month) || month < 1 || month > 12) return null;
+  const maxDaysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (isNaN(day) || day < 1 || day > maxDaysInMonth) return null;
+
+  const iso = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return { year, month, day, iso };
+}
+
+/**
+ * Normalizes a cutoff date input (ISO string, YYYYMMDD, or tournament year number) to YYYY-MM-DD.
+ * Defaults to January 1st of the current year if omitted or invalid.
+ */
+export function normalizeCutoffDate(cutoffDateOrYear?: string | number): string {
+  if (typeof cutoffDateOrYear === 'number' && !isNaN(cutoffDateOrYear) && cutoffDateOrYear >= 1990 && cutoffDateOrYear <= 2100) {
+    return `${cutoffDateOrYear}-01-01`;
+  }
+  if (typeof cutoffDateOrYear === 'string') {
+    const trimmed = cutoffDateOrYear.trim();
+    if (/^\d{4}$/.test(trimmed)) {
+      return `${trimmed}-01-01`;
+    }
+    const parsed = parseDateParts(trimmed);
+    if (parsed) return parsed.iso;
+  }
+  return `${new Date().getFullYear()}-01-01`;
 }
 
 /**
@@ -121,7 +224,7 @@ export function parseCategoryString(categoryStr: string, genderHint?: string): C
 
   if (underMatch) {
     const age = parseInt(underMatch[1], 10);
-    return { type: 'under', age, isGirl, eventDigit, rawEventText };
+    return { type: 'under', age, isGirl, rawEventText, eventDigit };
   }
 
   // 3. Open Category
@@ -129,51 +232,199 @@ export function parseCategoryString(categoryStr: string, genderHint?: string): C
 }
 
 /**
- * Computes age on Jan 1st and turning age in the given tournament year.
+ * Calculates exact player age on a given cutoff date:
+ *   Age = User's Cutoff Date - Player's Birthday
+ *
+ * Accepts birthday in YYYYMMDD (or standard date formats) and cutoffDateOrYear as YYYY-MM-DD or year integer.
+ */
+export function calculateAgeAtCutoff(
+  birthday: string,
+  cutoffDateOrYear?: string | number
+): CutoffAgeDetails | null {
+  if (!birthday || typeof birthday !== 'string') return null;
+  const cleanedBday = birthday.replace(/\D/g, '');
+  let bParts: { year: number; month: number; day: number } | null = null;
+
+  if (cleanedBday.length === 8) {
+    const birthYear = parseInt(cleanedBday.substring(0, 4), 10);
+    const birthMonth = parseInt(cleanedBday.substring(4, 6), 10);
+    const birthDay = parseInt(cleanedBday.substring(6, 8), 10);
+    if (
+      !isNaN(birthYear) &&
+      birthYear >= 1920 &&
+      !isNaN(birthMonth) &&
+      birthMonth >= 1 &&
+      birthMonth <= 12 &&
+      !isNaN(birthDay) &&
+      birthDay >= 1 &&
+      birthDay <= 31
+    ) {
+      bParts = { year: birthYear, month: birthMonth, day: birthDay };
+    }
+  } else {
+    const parsed = parseDateParts(birthday);
+    if (parsed && parsed.year >= 1920) {
+      bParts = { year: parsed.year, month: parsed.month, day: parsed.day };
+    }
+  }
+
+  if (!bParts) return null;
+
+  const normalizedCutoff = normalizeCutoffDate(cutoffDateOrYear);
+  const cParts = parseDateParts(normalizedCutoff);
+  if (!cParts) return null;
+
+  const { year: bY, month: bM, day: bD } = bParts;
+  const { year: cY, month: cM, day: cD } = cParts;
+
+  if (bY > cY + 1) return null;
+
+  // Born after cutoff date
+  const birthNum = bY * 10000 + bM * 100 + bD;
+  const cutoffNum = cY * 10000 + cM * 100 + cD;
+  if (birthNum > cutoffNum) {
+    return {
+      birthYear: bY,
+      birthMonth: bM,
+      birthDay: bD,
+      cutoffDate: normalizedCutoff,
+      cutoffYear: cY,
+      cutoffMonth: cM,
+      cutoffDay: cD,
+      years: 0,
+      months: 0,
+      days: 0,
+      effectiveAge: 0,
+      turningAge: 0,
+      ageOnJan1: 0,
+      shortLabel: '0y 0m',
+      fullLabel: '0y 0m 0d',
+    };
+  }
+
+  // Exact calendar subtraction: Cutoff - Birthday
+  let years = cY - bY;
+  let months = cM - bM;
+  let days = cD - bD;
+
+  if (days < 0) {
+    const prevMonthDays = new Date(Date.UTC(cY, cM - 1, 0)).getUTCDate();
+    days += prevMonthDays;
+    if (days < 0) days = 0; // Safety for Feb 29 -> March 1 edge case
+    months -= 1;
+  }
+  if (months < 0) {
+    months += 12;
+    years -= 1;
+  }
+
+  // Determine exact Under-X integer threshold using direct anniversary comparison:
+  // - Born AFTER (cM, cD) in calendar year: hasn't reached (cY - bY)-th birthday on cutoff -> effectiveAge = cY - bY
+  // - Born ON (cM, cD): exact (cY - bY) years, 0m, 0d on cutoff -> effectiveAge = cY - bY (fits Under (cY - bY))
+  // - Born BEFORE (cM, cD) in calendar year: already passed (cY - bY)-th birthday (>= 1 day over) -> effectiveAge = (cY - bY) + 1
+  const rawYearDiff = cY - bY;
+  let effectiveAge: number;
+  if (bM > cM || (bM === cM && bD > cD)) {
+    effectiveAge = rawYearDiff;
+  } else if (bM === cM && bD === cD) {
+    effectiveAge = rawYearDiff;
+  } else {
+    effectiveAge = rawYearDiff + 1;
+  }
+
+  const shortLabel = `${years}y ${months}m`;
+  const fullLabel = `${years}y ${months}m ${days}d`;
+
+  return {
+    birthYear: bY,
+    birthMonth: bM,
+    birthDay: bD,
+    cutoffDate: normalizedCutoff,
+    cutoffYear: cY,
+    cutoffMonth: cM,
+    cutoffDay: cD,
+    years,
+    months,
+    days,
+    effectiveAge,
+    turningAge: effectiveAge,
+    ageOnJan1: years,
+    shortLabel,
+    fullLabel,
+  };
+}
+
+/**
+ * Legacy helper: computes age on cutoff date (defaults to Jan 1st of tournamentYear when a year number is passed).
  * Birthday must be in YYYYMMDD format.
  */
-export function getAgeDetailsFromBirthday(birthday: string, tournamentYear: number): {
+export function getAgeDetailsFromBirthday(
+  birthday: string,
+  tournamentYearOrCutoff: number | string
+): {
   birthYear: number;
   birthMonth: number;
   birthDay: number;
   turningAge: number;
   ageOnJan1: number;
+  years: number;
+  months: number;
+  days: number;
+  effectiveAge: number;
+  shortLabel: string;
+  fullLabel: string;
 } | null {
   if (!birthday || typeof birthday !== 'string') return null;
   const cleaned = birthday.replace(/\D/g, '');
   if (cleaned.length !== 8) return null;
-
-  const birthYear = parseInt(cleaned.substring(0, 4), 10);
-  const birthMonth = parseInt(cleaned.substring(4, 6), 10);
-  const birthDay = parseInt(cleaned.substring(6, 8), 10);
-
-  if (isNaN(birthYear) || birthYear < 1920 || birthYear > tournamentYear + 1) return null;
-  if (isNaN(birthMonth) || birthMonth < 1 || birthMonth > 12) return null;
-  if (isNaN(birthDay) || birthDay < 1 || birthDay > 31) return null;
-
-  const turningAge = tournamentYear - birthYear;
-  // If born on Jan 1st, they reach turningAge on Jan 1st. If born after, they were turningAge - 1 on Jan 1st.
-  const ageOnJan1 = (birthMonth === 1 && birthDay === 1) ? turningAge : turningAge - 1;
-
-  return { birthYear, birthMonth, birthDay, turningAge, ageOnJan1 };
+  return calculateAgeAtCutoff(cleaned, tournamentYearOrCutoff);
 }
 
 /**
- * Determines the natural age category and club number for a player given their turning age.
- * Takes available tournament categories into account if provided.
+ * Infers whether a list of category strings predominantly uses Even (U6..U20) or Odd (U7..U19) brackets.
+ */
+export function detectAgeGroupPreset(
+  categories?: string[],
+  fallback: 'even' | 'odd' = 'even'
+): 'even' | 'odd' {
+  if (!categories || categories.length === 0) return fallback;
+  let evenVotes = 0;
+  let oddVotes = 0;
+  for (const cat of categories) {
+    const parsed = parseCategoryString(cat);
+    if (parsed.type === 'under' && parsed.age > 0) {
+      if (parsed.age % 2 === 0) evenVotes++;
+      else oddVotes++;
+    }
+  }
+  if (oddVotes > evenVotes) return 'odd';
+  if (evenVotes > oddVotes) return 'even';
+  return fallback;
+}
+
+/**
+ * Determines the natural age category and individual club number for a player given their effective age.
+ * Supports Even (U6..U20), Odd (U7..U19), and Auto presets, plus tournament-specific categories.
  */
 export function getNaturalCategoryForAge(
-  turningAge: number,
+  effectiveAge: number,
   sex: string,
   eventText?: string,
-  tournamentCategories?: string[]
+  tournamentCategories?: string[],
+  ageGroupPreset: AgeGroupPreset = 'auto',
+  defaultFallbackPreset: 'even' | 'odd' = 'even'
 ): { category: string; clubnumber: string } {
   const isGirl = sex === 'f';
   const genderLabel = isGirl ? 'Girls' : 'Boys';
 
-  // If available tournament categories are known, check if any category matches
+  const resolvedPreset: 'even' | 'odd' =
+    ageGroupPreset === 'auto'
+      ? detectAgeGroupPreset(tournamentCategories, defaultFallbackPreset)
+      : ageGroupPreset;
+
+  // If available tournament categories are known and we are in 'auto' mode (or matching existing sheet labels),
+  // check if any category matches closely
   if (tournamentCategories && tournamentCategories.length > 0) {
-    // 1. Check for Under categories in tournamentCategories
     const underCategories: { age: number; original: string }[] = [];
     let hasOverCategory = false;
     let overCategoryAge = 0;
@@ -181,7 +432,6 @@ export function getNaturalCategoryForAge(
 
     for (const cat of tournamentCategories) {
       const parsed = parseCategoryString(cat, sex);
-      // Filter for matching gender
       if (isGirl !== parsed.isGirl && !parsed.rawEventText && !cat.toLowerCase().includes('open')) {
         continue;
       }
@@ -196,8 +446,16 @@ export function getNaturalCategoryForAge(
 
     underCategories.sort((a, b) => a.age - b.age);
 
-    // Find the closest Under category that fits (smallest age >= turningAge)
-    const matchedUnder = underCategories.find(c => c.age >= turningAge);
+    // Match if the sheet category matches the resolved bracket parity (or 'auto') and is the immediate 2-year bracket
+    const matchedUnder = underCategories.find(c => {
+      if (c.age < effectiveAge) return false;
+      if (ageGroupPreset !== 'auto' && (c.age % 2 === 0 ? 'even' : 'odd') !== resolvedPreset) {
+        return false;
+      }
+      const minLowestBracket = resolvedPreset === 'odd' ? 7 : 6;
+      return c.age <= minLowestBracket || c.age - effectiveAge <= 1;
+    });
+
     if (matchedUnder) {
       return {
         category: matchedUnder.original,
@@ -205,34 +463,31 @@ export function getNaturalCategoryForAge(
       };
     }
 
-    // If player is older than all Under categories and an Over category exists
-    if (hasOverCategory && turningAge >= overCategoryAge) {
-      return {
-        category: overCategoryOriginal,
-        clubnumber: getClubNumberForCategory(overCategoryOriginal, sex),
-      };
+    // If player is older than Under brackets and an Over category exists in the tournament
+    if (hasOverCategory && effectiveAge >= overCategoryAge) {
+      const maxUnderInSheet = underCategories.length > 0 ? underCategories[underCategories.length - 1].age : 0;
+      if (effectiveAge > maxUnderInSheet) {
+        return {
+          category: overCategoryOriginal,
+          clubnumber: getClubNumberForCategory(overCategoryOriginal, sex),
+        };
+      }
     }
   }
 
-  // Standard 2-year youth brackets convention in Sri Lanka & FIDE
+  // Standard 2-year youth brackets (Even: U06..U20, Odd: U07..U19)
+  const brackets = resolvedPreset === 'odd' ? ODD_AGE_BRACKETS : EVEN_AGE_BRACKETS;
   let baseAgeCategory = '';
-  if (turningAge <= 6) {
-    baseAgeCategory = `Under 06 ${genderLabel}`;
-  } else if (turningAge <= 8) {
-    baseAgeCategory = `Under 08 ${genderLabel}`;
-  } else if (turningAge <= 10) {
-    baseAgeCategory = `Under 10 ${genderLabel}`;
-  } else if (turningAge <= 12) {
-    baseAgeCategory = `Under 12 ${genderLabel}`;
-  } else if (turningAge <= 14) {
-    baseAgeCategory = `Under 14 ${genderLabel}`;
-  } else if (turningAge <= 16) {
-    baseAgeCategory = `Under 16 ${genderLabel}`;
-  } else if (turningAge <= 18) {
-    baseAgeCategory = `Under 18 ${genderLabel}`;
-  } else if (turningAge <= 20) {
-    baseAgeCategory = `Under 20 ${genderLabel}`;
-  } else {
+
+  for (const maxBracketAge of brackets) {
+    if (effectiveAge <= maxBracketAge) {
+      const paddedAge = String(maxBracketAge).padStart(2, '0');
+      baseAgeCategory = `Under ${paddedAge} ${genderLabel}`;
+      break;
+    }
+  }
+
+  if (!baseAgeCategory) {
     baseAgeCategory = isGirl ? 'Open Girls' : 'Open Category';
   }
 
@@ -243,6 +498,27 @@ export function getNaturalCategoryForAge(
   const clubnumber = getClubNumberForCategory(fullCategory, sex);
 
   return { category: fullCategory, clubnumber };
+}
+
+/**
+ * Computes a deterministic 1-2 digit division prefix (1..98) for Swiss-Manager Team Events,
+ * so `prefix * 100 + teamSeq` produces a unique, human-readable 3-4 digit Clubnumber (<= 9999):
+ * - Under X Boys/Open: X -> 601..2099 (e.g. U09 Boys -> 901..999, U15 Boys -> 1501..1599)
+ * - Under X Girls: 50 + X -> 5601..7099 (e.g. U09 Girls -> 5901..5999, U15 Girls -> 6501..6599)
+ * - Over X Boys/Open: 30 + X -> 4101..4999; Over X Girls: 80 + X -> 9101..9899
+ * - Open Boys/Open: 25 -> 2501..2599; Open Girls: 75 -> 7501..7599
+ */
+export function getTeamDivisionPrefix(categoryStr: string, genderHint?: string): number {
+  const parsed = parseCategoryString(categoryStr, genderHint);
+  if (parsed.type === 'under' && parsed.age > 0) {
+    const clampedAge = Math.max(4, Math.min(24, parsed.age));
+    return parsed.isGirl ? 50 + clampedAge : clampedAge;
+  }
+  if (parsed.type === 'over') {
+    const clampedAge = Math.max(1, Math.min(18, parsed.age || 11));
+    return parsed.isGirl ? 80 + clampedAge : 30 + clampedAge;
+  }
+  return parsed.isGirl ? 75 : 25;
 }
 
 /**
@@ -291,7 +567,6 @@ export function detectTournamentYear(rowsOrRecords: any[], fallbackYear?: number
         const parsedCat = parseCategoryString(cat);
         const details = getAgeDetailsFromBirthday(bday, cand);
         if (details && parsedCat.type === 'under') {
-          // In standard 2-year brackets: turningAge is either equal to category age or age - 1
           if (details.turningAge <= parsedCat.age && details.turningAge >= parsedCat.age - 2) {
             validCount++;
           }
@@ -314,20 +589,24 @@ export function detectTournamentYear(rowsOrRecords: any[], fallbackYear?: number
 }
 
 /**
- * Validates a player's age category against their birthday.
- * Checks whether the player is over-age, under-age for an Over category, or playing up.
+ * Validates a player's age category against their birthday using the user's Cutoff Date:
+ *   Age = Cutoff Date - Player's Birthday
+ * Checks whether the player is over-age, under-age for an Over category, or playing up,
+ * and computes their natural category and club number.
  */
 export function validatePlayerAge(
   inputCategory: string,
   birthday: string,
   sex: string,
-  tournamentYear?: number,
-  tournamentCategories?: string[]
+  cutoffDateOrYear?: string | number,
+  tournamentCategories?: string[],
+  ageGroupPreset: AgeGroupPreset = 'auto',
+  defaultFallbackPreset: 'even' | 'odd' = 'even'
 ): AgeValidationResult {
-  const year = tournamentYear || new Date().getFullYear();
+  const cutoffDate = normalizeCutoffDate(cutoffDateOrYear);
   const inputClubNumber = getClubNumberForCategory(inputCategory, sex);
 
-  const ageDetails = getAgeDetailsFromBirthday(birthday, year);
+  const ageDetails = calculateAgeAtCutoff(birthday, cutoffDate);
 
   // If birthday is missing or invalid, cannot validate
   if (!ageDetails) {
@@ -339,17 +618,30 @@ export function validatePlayerAge(
       isGenderMismatch: false,
       turningAge: null,
       ageOnJan1: null,
+      calculatedAgeYears: null,
+      calculatedAgeLabel: '',
+      calculatedAgeFull: '',
+      effectiveAge: null,
+      cutoffDate,
       expectedCategory: inputCategory || '',
       expectedClubNumber: inputClubNumber || '',
       inputClubNumber,
     };
   }
 
-  const { turningAge, ageOnJan1 } = ageDetails;
+  const { effectiveAge, years, shortLabel, fullLabel, cutoffYear } = ageDetails;
+  const isJan1 = cutoffDate.endsWith('-01-01');
   const eventText = extractEventSuffix(inputCategory);
-  const natural = getNaturalCategoryForAge(turningAge, sex, eventText, tournamentCategories);
+  const natural = getNaturalCategoryForAge(
+    effectiveAge,
+    sex,
+    eventText,
+    tournamentCategories,
+    ageGroupPreset,
+    defaultFallbackPreset
+  );
 
-  // If input category is blank: natural category is assigned from birthday
+  // If input category is blank: natural category is assigned directly from Cutoff Date - Birthday
   if (!inputCategory.trim()) {
     return {
       isValid: true,
@@ -357,8 +649,13 @@ export function validatePlayerAge(
       isOverAge: false,
       isUnderAgeForOverCategory: false,
       isGenderMismatch: false,
-      turningAge,
-      ageOnJan1,
+      turningAge: effectiveAge,
+      ageOnJan1: years,
+      calculatedAgeYears: years,
+      calculatedAgeLabel: shortLabel,
+      calculatedAgeFull: fullLabel,
+      effectiveAge,
+      cutoffDate,
       expectedCategory: natural.category,
       expectedClubNumber: natural.clubnumber,
       inputClubNumber: natural.clubnumber,
@@ -378,17 +675,25 @@ export function validatePlayerAge(
   // 1. Under X categories
   if (parsedInput.type === 'under') {
     const maxAge = parsedInput.age;
-    // Over-age check: TurningAge > maxAge
-    if (turningAge > maxAge) {
-      const reason = `Over-age for ${inputCategory}: Player turns ${turningAge} in ${year} (born ${birthday}). Age limit is ${maxAge}. Eligible for ${natural.category} (Club #${natural.clubnumber}).`;
+    // Over-age check: effectiveAge > maxAge (i.e. Cutoff Date - Birthday > maxAge years 0 days)
+    if (effectiveAge > maxAge) {
+      const ageDesc = isJan1
+        ? `Player turns ${effectiveAge} in ${cutoffYear} (age ${fullLabel} on ${cutoffDate}, born ${birthday})`
+        : `Age on cutoff ${cutoffDate} is ${fullLabel} (born ${birthday})`;
+      const reason = `Over-age for ${inputCategory}: ${ageDesc}. Age limit is ${maxAge}. Eligible for ${natural.category} (Club #${natural.clubnumber}).`;
       return {
         isValid: false,
         hasMismatch: true,
         isOverAge: true,
         isUnderAgeForOverCategory: false,
         isGenderMismatch,
-        turningAge,
-        ageOnJan1,
+        turningAge: effectiveAge,
+        ageOnJan1: years,
+        calculatedAgeYears: years,
+        calculatedAgeLabel: shortLabel,
+        calculatedAgeFull: fullLabel,
+        effectiveAge,
+        cutoffDate,
         expectedCategory: natural.category,
         expectedClubNumber: natural.clubnumber,
         inputClubNumber,
@@ -399,15 +704,20 @@ export function validatePlayerAge(
     // Playing up or different club number check
     const isClubMismatch = inputClubNumber !== natural.clubnumber;
     if (isClubMismatch) {
-      const reason = `Playing in higher category: Registered as ${inputCategory} (Club #${inputClubNumber}), but birthday corresponds to ${natural.category} (Club #${natural.clubnumber}).`;
+      const reason = `Playing in higher category: Registered as ${inputCategory} (Club #${inputClubNumber}), but age ${fullLabel} on ${cutoffDate} corresponds to ${natural.category} (Club #${natural.clubnumber}).`;
       return {
         isValid: true, // Playing up is legal in chess, but flagged as a difference
         hasMismatch: true,
         isOverAge: false,
         isUnderAgeForOverCategory: false,
         isGenderMismatch,
-        turningAge,
-        ageOnJan1,
+        turningAge: effectiveAge,
+        ageOnJan1: years,
+        calculatedAgeYears: years,
+        calculatedAgeLabel: shortLabel,
+        calculatedAgeFull: fullLabel,
+        effectiveAge,
+        cutoffDate,
         expectedCategory: natural.category,
         expectedClubNumber: natural.clubnumber,
         inputClubNumber,
@@ -421,8 +731,13 @@ export function validatePlayerAge(
       isOverAge: false,
       isUnderAgeForOverCategory: false,
       isGenderMismatch,
-      turningAge,
-      ageOnJan1,
+      turningAge: effectiveAge,
+      ageOnJan1: years,
+      calculatedAgeYears: years,
+      calculatedAgeLabel: shortLabel,
+      calculatedAgeFull: fullLabel,
+      effectiveAge,
+      cutoffDate,
       expectedCategory: inputCategory,
       expectedClubNumber: inputClubNumber,
       inputClubNumber,
@@ -432,16 +747,24 @@ export function validatePlayerAge(
   // 2. Over X categories (e.g. Over 11 Open, Over 13 Open)
   if (parsedInput.type === 'over') {
     const minAge = parsedInput.age;
-    if (turningAge < minAge) {
-      const reason = `Under-age for ${inputCategory}: Player turns ${turningAge} in ${year} (born ${birthday}). Minimum age is ${minAge}. Eligible for ${natural.category} (Club #${natural.clubnumber}).`;
+    if (effectiveAge < minAge) {
+      const ageDesc = isJan1
+        ? `Player turns ${effectiveAge} in ${cutoffYear} (age ${fullLabel} on ${cutoffDate}, born ${birthday})`
+        : `Age on cutoff ${cutoffDate} is ${fullLabel} (born ${birthday})`;
+      const reason = `Under-age for ${inputCategory}: ${ageDesc}. Minimum age is ${minAge}. Eligible for ${natural.category} (Club #${natural.clubnumber}).`;
       return {
         isValid: false,
         hasMismatch: true,
         isOverAge: false,
         isUnderAgeForOverCategory: true,
         isGenderMismatch,
-        turningAge,
-        ageOnJan1,
+        turningAge: effectiveAge,
+        ageOnJan1: years,
+        calculatedAgeYears: years,
+        calculatedAgeLabel: shortLabel,
+        calculatedAgeFull: fullLabel,
+        effectiveAge,
+        cutoffDate,
         expectedCategory: natural.category,
         expectedClubNumber: natural.clubnumber,
         inputClubNumber,
@@ -455,8 +778,13 @@ export function validatePlayerAge(
       isOverAge: false,
       isUnderAgeForOverCategory: false,
       isGenderMismatch,
-      turningAge,
-      ageOnJan1,
+      turningAge: effectiveAge,
+      ageOnJan1: years,
+      calculatedAgeYears: years,
+      calculatedAgeLabel: shortLabel,
+      calculatedAgeFull: fullLabel,
+      effectiveAge,
+      cutoffDate,
       expectedCategory: inputCategory,
       expectedClubNumber: inputClubNumber,
       inputClubNumber,
@@ -470,8 +798,13 @@ export function validatePlayerAge(
     isOverAge: false,
     isUnderAgeForOverCategory: false,
     isGenderMismatch,
-    turningAge,
-    ageOnJan1,
+    turningAge: effectiveAge,
+    ageOnJan1: years,
+    calculatedAgeYears: years,
+    calculatedAgeLabel: shortLabel,
+    calculatedAgeFull: fullLabel,
+    effectiveAge,
+    cutoffDate,
     expectedCategory: inputCategory,
     expectedClubNumber: inputClubNumber,
     inputClubNumber,

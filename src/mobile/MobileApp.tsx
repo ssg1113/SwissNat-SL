@@ -7,7 +7,15 @@ import { MobilePlayerList } from './components/MobilePlayerList';
 import { MobileExportView } from './components/MobileExportView';
 import { MobileHelpView } from './components/MobileHelpView';
 import { InstallModal } from '../shared/components/InstallModal';
-import type { NatRecord, RawPlayerRow, ColumnMapping, SplitMode } from '../core/types';
+import type {
+  NatRecord,
+  RawPlayerRow,
+  ColumnMapping,
+  SplitMode,
+  TournamentType,
+  AgeGroupPreset,
+  TournamentConfig,
+} from '../core/types';
 
 export interface MobileAppProps {
   records: NatRecord[];
@@ -21,18 +29,37 @@ export interface MobileAppProps {
   statusNotification: string | null;
   onNotify: (msg: string) => void;
   isMobile?: boolean;
+  selectedTournamentType: TournamentType | null;
+  cutoffDate: string;
+  ageGroupPreset: AgeGroupPreset;
+  autoAssignFromCutoff: boolean;
+  tournamentConfig: TournamentConfig;
+  isSetupComplete: boolean;
+  onSelectTournamentType: (type: TournamentType) => void;
+  onCutoffDateChange: (date: string) => void;
+  onAgeGroupPresetChange: (preset: AgeGroupPreset) => void;
+  onAutoAssignChange: (autoAssign: boolean) => void;
 }
 
 export const MobileApp: React.FC<MobileAppProps> = ({
   records,
   onRecordsChange,
-  mapping,
   onImport,
   selectedCategory,
   onSelectCategory,
   splitMode,
   statusNotification,
   onNotify,
+  selectedTournamentType,
+  cutoffDate,
+  ageGroupPreset,
+  autoAssignFromCutoff,
+  tournamentConfig,
+  isSetupComplete,
+  onSelectTournamentType,
+  onCutoffDateChange,
+  onAgeGroupPresetChange,
+  onAutoAssignChange,
 }) => {
   const [activeTab, setActiveTab] = useState<MobileTab>(
     records.length > 0 ? 'players' : 'import'
@@ -45,7 +72,7 @@ export const MobileApp: React.FC<MobileAppProps> = ({
       flexDirection: 'column',
       minHeight: '100dvh',
       background: 'var(--bg-primary)',
-      paddingBottom: 'calc(76px + env(safe-area-inset-bottom, 18px))', // Space for bottom nav
+      paddingBottom: 'calc(76px + env(safe-area-inset-bottom, 18px))',
       overflowX: 'hidden',
       position: 'relative',
       width: '100%',
@@ -92,6 +119,16 @@ export const MobileApp: React.FC<MobileAppProps> = ({
             currentRecords={records}
             onGoToPlayers={() => setActiveTab('players')}
             onNotify={onNotify}
+            selectedTournamentType={selectedTournamentType}
+            cutoffDate={cutoffDate}
+            ageGroupPreset={ageGroupPreset}
+            autoAssignFromCutoff={autoAssignFromCutoff}
+            tournamentConfig={tournamentConfig}
+            isSetupComplete={isSetupComplete}
+            onSelectTournamentType={onSelectTournamentType}
+            onCutoffDateChange={onCutoffDateChange}
+            onAgeGroupPresetChange={onAgeGroupPresetChange}
+            onAutoAssignChange={onAutoAssignChange}
           />
         )}
 
@@ -102,6 +139,9 @@ export const MobileApp: React.FC<MobileAppProps> = ({
             selectedCategory={selectedCategory}
             onSelectCategory={onSelectCategory}
             onNotify={onNotify}
+            tournamentConfig={tournamentConfig}
+            onSelectTournamentType={onSelectTournamentType}
+            onCutoffDateChange={onCutoffDateChange}
           />
         )}
 
@@ -111,6 +151,7 @@ export const MobileApp: React.FC<MobileAppProps> = ({
             selectedCategory={selectedCategory}
             onSelectCategory={onSelectCategory}
             onNotify={onNotify}
+            tournamentConfig={tournamentConfig}
           />
         )}
 
