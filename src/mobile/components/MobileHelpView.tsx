@@ -120,10 +120,12 @@ export const MobileHelpView: React.FC<MobileHelpViewProps> = ({ onOpenInstall, o
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
           <Sparkles size={18} color="var(--accent-emerald)" />
           <h4 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-main)', margin: 0 }}>
-            Sri Lankan CFSL Conventions
+            Tournament Modes &amp; CFSL Conventions
           </h4>
         </div>
         <ul style={{ paddingLeft: 18, margin: 0, fontSize: 12.5, color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <li><strong>Individual Event:</strong> Calculates <code>Age = Cutoff Date − Birthday</code> using Even, Odd, Auto-Detect, or pasted/custom categories.</li>
+          <li><strong>Team Event:</strong> Expands 1-row-per-team sheets (<code>Player 1..7</code>) into 1 row per player in board order without mixing teams, assigning unique Team Club# (<code>801</code>, <code>5801</code>, etc.).</li>
           <li>Initials with dots are normalized with spaces (e.g. <code>K.G.Banuja</code> &rarr; <code>K G Banuja</code>).</li>
           <li>Combined length of Last Name + First Name is kept under 32 characters to prevent Swiss-Manager truncation.</li>
           <li>Sinhala school names are transliterated/translated into English standard format.</li>

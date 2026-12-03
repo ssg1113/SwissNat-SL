@@ -2,7 +2,7 @@
 
 ### Smart Swiss-Manager NAT File Generator for Chess Tournaments
 
-**SwissNat SL** is a web and mobile application project designed to help chess pairing arbiters turn inconsistent tournament registration data into a clean, Swiss-Manager-compatible **NAT player list**. It focuses on the challenges of Sri Lankan names, Sinhala and Tamil entries, school/club information, and strict legacy Excel import requirements.
+**SwissNat SL** is a web, PWA, and Android application built to help chess pairing arbiters turn inconsistent registration spreadsheets for **Individual and Team chess tournaments** into clean, Swiss-Manager-compatible **NAT player lists**. It handles Sri Lankan names, Sinhala and Tamil entries, cutoff-date age calculation, custom age brackets, 1-row-per-team wide sheets, school/club formatting, and strict legacy Excel import requirements.
 
 > **Project status:** Under development. The features below describe the intended scope defined by the project specifications; their implementation and Swiss-Manager compatibility must be verified before being marked complete.
 
@@ -23,21 +23,33 @@ This sounds simple, but in real tournaments it can involve hundreds of registrat
 4. **Registrations contain mixed languages.** Player names and school names may be entered in Sinhala, Tamil, English, or a mixture, while the NAT import needs standardized English text.
 5. **FIDE details and dates are messy.** FIDE ID fields may contain `No`, `නැත`, a national ID number, or an incorrect value; ratings may be entered as `1416 blitz`; birthdays may use different date formats.
 6. **Swiss-Manager has a strict import structure.** The NAT workbook needs exact column names and order, constrained text lengths, an eight-digit birthday, and the correct legacy `.xls` format. A visually correct spreadsheet may still fail to import.
-7. **Tournaments have multiple divisions and events.** Preparing separate player lists for Under-06, Under-08, Under-10, Under-12, Under-15, boys' and girls' sections takes additional manual work, and many tournaments also split each section into **Blitz only**, **Rapid only**, and **Both events** entries that need different club numbers.
+7. **Tournaments have Individual & Team formats with multiple divisions and events.** Individual events require calculating `Age = Cutoff Date − Birthday` against Even (`U06–U20`), Odd (`U07–U19`), or custom age brackets, splitting Blitz only / Rapid only / Both events entries. Team events often arrive with one wide row per team (`Player 1..7`) that must be expanded into 1 row per player in board order without mixing teams, each with a unique Team Club Number.
 8. **Work often happens away from a laptop.** Arbiters may need to process a sheet on a phone, download the file, or send it to another official through WhatsApp, Telegram, email, or Drive.
 9. **Internet access can be unreliable at tournament venues.** Core file cleaning should not depend on a constant network connection.
 
 **The goal:** Spend less time repairing spreadsheets and more time running the tournament accurately.
 
-## 🚀 What SwissNat SL Is Designed to Do
+## 🚀 What SwissNat SL Does
+
+### 🎯 Tournament Setup (Individual & Team Modes)
+
+- **Individual Event:**
+  - User-specified **Age Cutoff Date** (`Age = Cutoff Date − Player's Birthday`), with quick presets for **Jan 1 (FIDE/CFSL)**, **Jan 31 (Schools)**, or any custom date.
+  - Configurable age brackets: **Even (`U06–U20`)**, **Odd (`U07–U19`)**, **Auto-Detect**, or **Custom Categories**.
+  - **Custom Age Categories:** Paste unorganized text from WhatsApp circulars, PDFs, or Google Forms (e.g. `"Under 06, U08, U10, U12, U15, Over 15 Open"` or `"6, 8, 10, 12, 15"`), add divisions one by one (`Under` / `Over` / `Open` + gender), or load quick templates.
+  - Choose whether to **assign Age Group & Club# directly from Cutoff Date** or **keep sheet divisions while flagging over-age/mismatch players** with 1-click correction.
+- **Team Event:**
+  - Cutoff Date is automatically hidden for team-list mode.
+  - Automatically detects and expands **1-row-per-team wide spreadsheets** (e.g. `School Name`, `Age Group`, `Name - Player 1..7`, `FIDE ID - Player 1..7`) into **1 row per player** in exact board order (`Board 1`, `Board 2`, …).
+  - Skips empty or placeholder slots (`No`, `0`, `-`, `No Player`) and keeps separate teams from the same school strictly unmixed via unique `teamRowId` grouping.
 
 ### 📥 Registration Data Import
 
-- Upload registration files in `.xlsx`, `.xls`, or `.csv` format.
-- Import Google Form response sheets through a Google Sheets link.
-- Support public CSV export links and a Google Apps Script route for restricted sheets.
-- Automatically detect and map common English/Sinhala form headers, including player name, birthday, gender, school/club, FIDE ID, rating, category, and playing event (for example `Playing Event / ක්‍රීඩා කරන ඉසව්ව`).
-- Accept a user-supplied **`Nat File - Last Name & First Name.xls`** template.
+- Upload registration files in `.xlsx`, `.xls`, or `.csv` format (both 1-row-per-player and 1-row-per-team layouts).
+- Paste copied spreadsheet rows directly from Google Sheets or Excel.
+- Import Google Form response sheets through a public Google Sheets link or CSV fallback link.
+- Automatically detect and map common English/Sinhala form headers, including player name, birthday, gender, school/club, team name, board number, FIDE ID, rating, category, and playing event (for example `Playing Event / ක්‍රීඩා කරන ඉසව්ව`).
+- Preserves the bundled **`Nat File - Last Name & First Name.xls`** `Help` sheet template.
 
 ### 🧹 Name Cleaning and Sri Lankan Name Splitting
 
@@ -86,23 +98,29 @@ Name splitting can be ambiguous; the **arbiter's editable review is the final au
 - Support common youth divisions such as Under-06, Under-08, Under-10, Under-12, and Under-15, according to the configured registration categories.
 - Separate **Blitz only**, **Rapid only**, and **Both events** entries, whether the event is written inside the category (`Under 06 Boys - Blitz Event Only`) or collected in its own column (`Playing Event`). When it is a separate column, the event is added to the category, for example `Under 10 Open (2016 & 2017) - Rapid Event Only`.
 
-### 🔢 Automatic Club Numbers
+### 🔢 Automatic Club Numbers (Individual & Team)
 
-Swiss-Manager's `Clubnumber` column is filled automatically from the category, so every player in the same division shares the same number and divisions can be paired or filtered separately:
+Swiss-Manager's `Clubnumber` column (strictly max 4 digits) is filled automatically so divisions or teams can be paired or filtered cleanly:
 
-- **Age** + **1** for boys/open or **2** for girls.
-- Plus a third digit when an event is given: **1** = Blitz only, **2** = Rapid only, **3** = Both events.
+**Individual Events:**
+- **Under X:** Age + `1` for boys/open or `2` for girls (e.g. `Under 06 Boys` → `61`, `Under 06 Girls` → `62`, `Under 10 Boys` → `101`).
+- **Over X:** `200 + age + (1 for Open/Boys, 2 for Girls)` (e.g. `Over 15 Open` → `216`).
+- **Playing Event suffix:** `1` = Blitz only, `2` = Rapid only, `3` = Both events (e.g. `Under 06 Boys - Blitz Event Only` → `611`, `Under 06 Boys - Rapid Event Only` → `612`, `Under 06 Boys - Both Events` → `613`).
 
-| Category | Club number |
+**Team Events:**
+- Each team receives a deterministic, unique 3–4 digit Club Number (`divisionPrefix * 100 + teamSeq`, always `<= 9999`) shared by all players on that team, keeping separate teams from the same school apart:
+
+| Tournament Mode & Category | Club number |
 | --- | --- |
-| `Under 06 Boys` | `61` |
-| `Under 06 Boys - Blitz Event Only` | `611` |
-| `Under 06 Boys - Rapid Event Only` | `612` |
-| `Under 06 Boys - Both Events` | `613` |
-| `Under 06 Girls` | `62` |
-| `Under 20 Girls - Both Events` | `2023` |
+| Individual: `Under 06 Boys` / `Under 06 Girls` | `61` / `62` |
+| Individual: `Under 06 Boys - Blitz / Rapid / Both` | `611` / `612` / `613` |
+| Individual: `Under 20 Girls - Both Events` | `2023` |
+| Individual: `Over 15 Open` | `216` |
+| Team: `Under 08 Boys` (Team 1, Team 2…) | `801`, `802`… |
+| Team: `Under 08 Girls` (Team 1, Team 2…) | `5801`, `5802`… |
+| Team: `Under 15 Boys` / `Under 15 Girls` | `1501`… / `6501`… |
 
-Club numbers already present in the registration sheet are kept as entered, and editing a player's category or gender in the table recalculates the number.
+Club numbers already present in an individual registration sheet are kept as entered (unless auto-assign from Cutoff Date is active), and editing a player's category or gender in the table recalculates the number.
 
 ### 📄 Swiss-Manager NAT Export
 
@@ -135,39 +153,38 @@ Generate a workbook compatible with the specified Swiss-Manager national player-
 
 ### 📱 Web, Mobile, and Offline Workflow
 
-- Responsive, touch-friendly web interface for desktop and phone.
-- Installable **Progressive Web App (PWA)** experience.
-- Planned Android/iOS app packaging through **React Native (Expo)**, as documented in the developer guide.
+- Responsive, dedicated Web and Mobile/Touch interfaces (`WebApp` and `MobileApp`).
+- Installable **Progressive Web App (PWA)** with service worker offline support.
+- Native Android packaging via **Capacitor Android** (`@capacitor/android`, `@capacitor/filesystem`, `@capacitor/share`).
 - Client-side file processing for use in tournament halls with unstable internet.
-- Download generated files and share them using supported native mobile share options.
-- Built-in guide on the website (below the upload tool) and in the mobile **Help** tab: feature overview, step-by-step instructions, Swiss-Manager import steps, and an FAQ.
-- Optional AI-assisted processing where configured; essential cleaning must remain usable without AI or an internet connection.
+- Download generated files and share them using native mobile share options (WhatsApp, Telegram, Gmail, Drive).
+- Built-in guide on the website (below the upload tool) and in the mobile **Help** tab: feature overview, step-by-step instructions, Swiss-Manager import steps, and FAQs.
 
-## 🔄 Intended Workflow
+## 🔄 Workflow
 
 ```text
-Google Form / Google Sheets / Excel / CSV
+Select Event Type (Individual + Cutoff Date / Custom Categories  OR  Team Event)
                   |
                   v
-        Import and detect columns
+Google Form / Google Sheets / Excel (1-row/player or 1-row/team) / CSV
                   |
                   v
-     Clean names and player details
+    Expand teams & detect English/Sinhala headers
                   |
                   v
-     Transliterate / normalize data
+  Calculate ages, clean names, transliterate & validate
                   |
                   v
-      Arbiter reviews and edits rows
+       Arbiter reviews, groups by Club# & edits rows
                   |
                   v
-       Filter tournament divisions
+       Filter tournament divisions & assign Club#
                   |
                   v
-     Build exact Nat + Help workbook
+     Build exact Nat + Help workbook (<= 4-digit Club#)
                   |
                   v
-       Download / share BIFF8 .xls
+        Download / share BIFF8 .xls
                   |
                   v
           Import into Swiss-Manager
@@ -175,37 +192,35 @@ Google Form / Google Sheets / Excel / CSV
 
 ## 🛠️ Technology and Architecture
 
-The technical specifications define the following stack and modules:
-
 | Area | Technology / approach |
 | --- | --- |
-| Web UI | React, TypeScript, Tailwind CSS |
-| Web tooling | Vite |
-| Mobile app | React Native / Expo |
-| Offline web experience | PWA, service worker |
+| Web UI | React 19, TypeScript, CSS design tokens |
+| Build tooling | Vite |
+| Android Mobile App | Capacitor (`@capacitor/android`, `filesystem`, `share`) |
+| Offline web experience | PWA, service worker (`public/sw.js`) |
 | Spreadsheet handling | SheetJS (`xlsx`) |
 | Legacy Excel output | SheetJS BIFF8 (`bookType: 'biff8'`) |
 | Automated tests | Vitest |
 | Deployment | Vercel |
-| Google Sheets integration | Public CSV export or Google Apps Script |
-| Optional AI | OpenRouter API |
+| Google Sheets integration | Public CSV export / shared sheet links |
 
-**Planned shared processing modules:**
+**Repository module layout:**
 
 ```text
 src/
   core/
+    ageValidator.ts     # Cutoff date ages, custom categories, team club prefixes
+    nameSplitter.ts     # Initials, compound surnames, 32-char limit
+    natBuilder.ts       # Nat + Help BIFF8 .xls & .xlsx workbook generation
+    sanitizer.ts        # Field normalization, Clubnumbers, team assignment
+    sheetImport.ts      # Header detection, 1-row team sheet expansion, Google Sheets
     transliterate.ts    # Sinhala/Tamil transliteration and school dictionary
-    nameSplitter.ts     # Initials, surnames, length checks
-    natBuilder.ts       # Nat + Help workbook generation
-  web/                  # Responsive web/PWA interface
-  mobile/               # Expo mobile integration
+  web/                  # Desktop/Web interface
+  mobile/               # Mobile & Capacitor APK interface
+  shared/               # Shared TournamentSetupCard, CustomCategoriesEditor, SiteInfoSection
 
-tests/
-  natSanitizer.test.ts  # Data-cleaning and NAT export tests
+tests/                  # Vitest suites (sanitizer, sheet import, team sheets, custom categories)
 ```
-
-This is the **target structure from the developer guide**, not a claim that every folder is already present in the repository.
 
 ## 🧪 Quality and Acceptance Criteria
 

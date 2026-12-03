@@ -13,11 +13,13 @@ import {
   Lock,
   Hash,
   ArrowRight,
+  Calendar,
+  Users,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 const TRUST_POINTS = [
-  'Built by a National Arbiter for Sri Lankan chess tournaments',
+  'Built by a National Arbiter for Individual & Team chess tournaments',
   'No installation or account needed',
   'Works on PC and phone, even with poor internet',
 ];
@@ -26,11 +28,22 @@ const FEATURE_BLOCKS: { icon: LucideIcon; color: string; title: string; body: st
   {
     icon: FileSpreadsheet,
     color: 'var(--accent-gold)',
-    title: 'Turn Messy Registrations Into a Clean NAT List',
+    title: 'Turn Individual & Team Sheets Into a Clean NAT List',
     body:
-      'Upload the Excel or CSV export from your Google Form, paste rows straight from Google Sheets, or load a shared ' +
-      'sheet link. SwissNat SL detects the name, birthday, gender, school, FIDE ID, rating, category, and playing ' +
-      'event columns for you, including Sinhala headers, and builds one tidy player list.',
+      'Upload the Excel (.xlsx, .xls) or CSV export from your Google Form, paste rows straight from Google Sheets, or ' +
+      'load a shared sheet link. SwissNat SL detects English and Sinhala headers automatically, and in Team Event mode ' +
+      'expands 1-row-per-team sheets (e.g. Name - Player 1..7, FIDE ID - Player 1..7) into 1 row per player in exact ' +
+      'board order without mixing teams.',
+  },
+  {
+    icon: Calendar,
+    color: 'var(--accent-cyan)',
+    title: 'Cutoff Date Age Calculation & Custom Categories',
+    body:
+      'In Individual Events, enter your tournament Age Cutoff Date (FIDE Jan 1, Schools Jan 31, or any custom date) and ' +
+      'SwissNat SL calculates Age = Cutoff Date − Player\'s Birthday. Choose Even (U06–U20), Odd (U07–U19), Auto-Detect, ' +
+      'or Custom Categories—by pasting unorganized text from WhatsApp/PDFs/Forms or adding divisions one by one—to ' +
+      'assign Club Numbers or flag over-age and category mismatches.',
   },
   {
     icon: Languages,
@@ -46,17 +59,18 @@ const FEATURE_BLOCKS: { icon: LucideIcon; color: string; title: string; body: st
     color: 'var(--accent-cyan)',
     title: 'Files That Import Into Swiss-Manager First Time',
     body:
-      'Swiss-Manager is strict: exact column names and order, an 8-digit birthday, a 32-character name limit, and the ' +
-      'old Excel 97-2003 format. SwissNat SL builds the .xls file in exactly that structure, so a file that looks ' +
-      'right also imports correctly.',
+      'Swiss-Manager is strict: exact column names and order, an 8-digit YYYYMMDD birthday, a 32-character name limit, ' +
+      'a 35-character club name limit, max 4-digit Club Numbers, and the old Excel 97-2003 format. SwissNat SL builds ' +
+      'the .xls file with both Nat and Help sheets in exactly that structure.',
   },
 ];
 
 const STEPS = [
-  'Import your registrations: upload an Excel or CSV file, paste rows, or enter a Google Sheet link.',
-  'Review the players in the table and correct any rows marked for attention.',
-  'Pick an age category if you need a separate file, then download the .xls (or share it from your phone).',
-  'In Swiss-Manager, open Specials → Options → Rating lists → Import rating list, choose "NAT rating list", and import the file.',
+  'Select Individual Event (set your Age Cutoff Date and pick Even, Odd, Auto-Detect, or Custom Categories) or Team Event in Step 1.',
+  'Import registrations: upload an Excel or CSV file (including 1-row-per-team Player 1..7 sheets), paste rows, or load a shared Google Sheet link.',
+  'Review players in the table — check calculated ages or board order, group by Club# or Team, fix flagged rows in one click, or edit any cell.',
+  'Download the master .xls or pick a specific age division to export separately (or share it directly from your phone).',
+  'In Swiss-Manager, open Specials → Options → Rating lists → Import rating list, choose "NAT rating list", and import the .xls file.',
 ];
 
 const BENEFIT_CARDS: { icon: LucideIcon; title: string; body: string }[] = [
@@ -66,6 +80,21 @@ const BENEFIT_CARDS: { icon: LucideIcon; title: string; body: string }[] = [
     body: 'Hundreds of registrations are cleaned at once, so you only check the few rows that need a human eye.',
   },
   {
+    icon: Calendar,
+    title: 'Cutoff Date & Custom Age Groups',
+    body: 'Calculates Age = Cutoff Date − Birthday and supports Even, Odd, Auto-Detect, or pasted/custom age brackets.',
+  },
+  {
+    icon: Users,
+    title: '1-Row Team Sheet Expansion',
+    body: 'Converts wide team sheets (Player 1..7) into 1 row per player in exact board order while keeping every team separate.',
+  },
+  {
+    icon: Hash,
+    title: 'Club Numbers for Individual & Team Events',
+    body: 'Assigns Individual codes (61, 62, 611–613) by division/event, and unique max-4-digit Team codes (e.g. 801, 5801).',
+  },
+  {
     icon: Languages,
     title: 'Sinhala & Tamil Support',
     body: 'Player and school names in Sinhala, Tamil, or mixed English are converted to standard English text.',
@@ -73,27 +102,22 @@ const BENEFIT_CARDS: { icon: LucideIcon; title: string; body: string }[] = [
   {
     icon: Layers,
     title: 'Separate Files per Division',
-    body: 'Download one master file, or a separate NAT file for Under-08, Under-10, Under-12, and other categories.',
-  },
-  {
-    icon: Hash,
-    title: 'Automatic Club Numbers for Every Event',
-    body: 'Each division gets its own club number, and Blitz only, Rapid only, and Both events entries are kept apart (e.g. 611, 612, 613).',
+    body: 'Download one master file, or a separate NAT file for Under-08, Under-10, Under-15, Open, and other categories.',
   },
   {
     icon: BadgeCheck,
     title: 'Clean FIDE IDs, Ratings & Birthdays',
-    body: 'NIC numbers and "No" entries are removed from FIDE IDs, ratings like "1416 blitz" become 1416, and dates become YYYYMMDD.',
+    body: 'NIC numbers, "No", and "නැත" entries are removed from FIDE IDs, combined cells like "1416 blitz" split cleanly, and dates become YYYYMMDD.',
   },
   {
     icon: Smartphone,
     title: 'Works on Any Device',
-    body: 'Use it on a laptop or phone, install it to your home screen, and keep working at venues with weak internet.',
+    body: 'Use it on PC, install the PWA to your home screen, or use the Android APK at venues with weak internet.',
   },
   {
     icon: Lock,
     title: 'Your Data Stays on Your Device',
-    body: 'Files are processed in your browser. Player details are not uploaded to a SwissNat SL server.',
+    body: 'Files are processed locally in your browser or app. Player details are not uploaded to a SwissNat SL server.',
   },
 ];
 
@@ -103,12 +127,28 @@ const FAQS: { q: string; a: string }[] = [
     a: 'Yes. It is free and you do not need to create an account or sign in.',
   },
   {
-    q: 'Which file types can I import?',
-    a: 'Excel (.xlsx and .xls) and .csv files. You can also paste rows copied from Google Sheets, or load a Google Sheet shared as "Anyone with the link can view".',
+    q: 'What is the difference between Individual Event and Team Event?',
+    a: 'Individual Event uses your Age Cutoff Date and bracket settings (Even, Odd, Auto-Detect, or Custom Categories) to calculate ages, flag mismatches, and assign division Club Numbers. Team Event hides the Cutoff Date, automatically expands 1-row-per-team sheets into 1 row per player in exact board order without mixing teams, and assigns a unique 3–4 digit Club Number to each team.',
   },
   {
-    q: 'How are club numbers assigned?',
-    a: 'From the age category: the age, then 1 for boys/open or 2 for girls (Under 06 Boys = 61, Under 06 Girls = 62). If the player chose an event, a third digit is added: 1 for Blitz only, 2 for Rapid only, 3 for both events (Under 06 Boys - Blitz Event Only = 611). Club numbers already in your sheet are kept.',
+    q: 'How does the Age Cutoff Date work in Individual Events?',
+    a: 'SwissNat SL calculates Age = Cutoff Date − Player\'s Birthday using presets like Jan 1 (FIDE), Jan 31 (Schools), or any custom date you pick. You can either assign every player\'s Age Group & Club# automatically from their birthday, or keep the sheet\'s registered division while flagging over-age and mismatch players for 1-click correction.',
+  },
+  {
+    q: 'Can I enter custom age group categories?',
+    a: 'Yes. Choose "Custom Categories" in Step 1, then either paste messy/unorganized text from WhatsApp circulars, PDFs, or Google Forms (for example "Under 06, U08, U10, U12, U15, Over 15 Open" or "6, 8, 10, 12, 15"), add categories one by one with Under/Over/Open and gender options, or load a starter template.',
+  },
+  {
+    q: 'How do Team Event spreadsheets work when one row holds a whole team?',
+    a: 'Sheets with columns such as School Name, Age Group, Name - Player 1..7, and FIDE ID - Player 1..7 expand automatically into 1 row per player in board order. Blank or placeholder slots like "No", "0", or "-" are skipped, and separate teams from the same school (such as A Team and B Team, or same-named rows) never get mixed together.',
+  },
+  {
+    q: 'How are club numbers assigned for Individual and Team events?',
+    a: 'For Individual Events, Under divisions use Age + 1 for boys/open or 2 for girls (Under 06 Boys = 61, Under 06 Girls = 62, Under 10 Boys = 101); Over divisions use 200 + age + 1/2 (Over 15 Open = 216); and an optional 3rd digit separates Playing Events (1 = Blitz only, 2 = Rapid only, 3 = Both events, e.g. 611, 612, 613). For Team Events, each team gets a unique 3–4 digit Club Number grouped by division and gender (for example U08 Boys = 801, 802…, U08 Girls = 5801, 5802…, U15 Boys = 1501, 1502…, U15 Girls = 6501, 6502…), shared by every player on that team.',
+  },
+  {
+    q: 'Which file types can I import?',
+    a: 'Excel (.xlsx and .xls) and .csv files — for both standard 1-row-per-player lists and 1-row-per-team wide sheets. You can also paste rows copied from Google Sheets, or load a Google Sheet shared as "Anyone with the link can view".',
   },
   {
     q: 'My form has a separate "Playing Event" column. Will it be used?',
@@ -128,7 +168,7 @@ const FAQS: { q: string; a: string }[] = [
   },
   {
     q: 'Can I use it without internet?',
-    a: 'Yes. Once the site has loaded (or is installed to your home screen), cleaning and exporting work offline. Loading a Google Sheet link still needs a connection.',
+    a: 'Yes. Once the site has loaded (or after installing the PWA to your home screen or installing the Android APK), cleaning and exporting work offline. Loading a Google Sheet link still needs a connection.',
   },
   {
     q: 'Can I trust the results without checking them?',
@@ -149,8 +189,8 @@ export const SiteInfoSection: React.FC<SiteInfoSectionProps> = ({ onGetStarted }
       <section className="site-info-intro">
         <h2 className="site-info-h2">Free Swiss-Manager NAT File Generator</h2>
         <p className="site-info-lead">
-          SwissNat SL turns tournament registration sheets into a clean, ready-to-import NAT player list for
-          Swiss-Manager, so arbiters spend less time fixing spreadsheets and more time running the tournament.
+          SwissNat SL turns Individual and Team chess registration sheets into a clean, ready-to-import NAT player
+          list for Swiss-Manager, so arbiters spend less time fixing spreadsheets and more time running the tournament.
         </p>
         <ul className="site-info-trust">
           {TRUST_POINTS.map(point => (
