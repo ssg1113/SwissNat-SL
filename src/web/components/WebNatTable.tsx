@@ -18,7 +18,14 @@ import {
   Users,
   Sparkles,
 } from 'lucide-react';
-import type { NatRecord, TournamentConfig, TournamentType, AgeGroupPreset } from '../../core/types';
+import type {
+  NatRecord,
+  TournamentConfig,
+  TournamentType,
+  AgeGroupPreset,
+  CustomAgeCategory,
+} from '../../core/types';
+import { CustomCategoriesEditor } from '../../shared/components/CustomCategoriesEditor';
 import { downloadNatXls } from '../../core/natBuilder';
 import {
   recalculateRecordFlags,
@@ -36,9 +43,11 @@ export interface WebNatTableProps {
   onSelectCategory: (cat: string) => void;
   onNotify?: (msg: string) => void;
   tournamentConfig: TournamentConfig;
+  customCategories: CustomAgeCategory[];
   onSelectTournamentType: (type: TournamentType) => void;
   onCutoffDateChange: (date: string) => void;
   onAgeGroupPresetChange: (preset: AgeGroupPreset) => void;
+  onCustomCategoriesChange: (categories: CustomAgeCategory[]) => void;
   onAutoAssignChange: (autoAssign: boolean) => void;
 }
 
@@ -49,15 +58,20 @@ export const WebNatTable: React.FC<WebNatTableProps> = ({
   onSelectCategory,
   onNotify,
   tournamentConfig,
+  customCategories,
   onSelectTournamentType,
   onCutoffDateChange,
   onAgeGroupPresetChange,
+  onCustomCategoriesChange,
 }) => {
   const isTeam = tournamentConfig.tournamentType === 'team';
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [groupByClub, setGroupByClub] = useState<boolean>(isTeam);
   const [filterMismatches, setFilterMismatches] = useState(false);
+  const [customEditorOpen, setCustomEditorOpen] = useState<boolean>(
+    tournamentConfig.ageGroupPreset === 'custom' && customCategories.length === 0
+  );
 
   // Auto-enable Team grouping when switching to Team Event mode
   useEffect(() => {
@@ -65,6 +79,14 @@ export const WebNatTable: React.FC<WebNatTableProps> = ({
       setGroupByClub(true);
     }
   }, [isTeam]);
+
+  useEffect(() => {
+    if (tournamentConfig.ageGroupPreset === 'custom' && customCategories.length === 0) {
+      setCustomEditorOpen(true);
+    } else if (tournamentConfig.ageGroupPreset !== 'custom') {
+      setCustomEditorOpen(false);
+    }
+  }, [tournamentConfig.ageGroupPreset, customCategories.length]);
 
   // Extract unique categories/divisions
   const categories = Array.from(new Set(records.map(r => r.Category).filter(Boolean)));
@@ -505,7 +527,27 @@ export const WebNatTable: React.FC<WebNatTableProps> = ({
                 <option value="even">Even Groups (U06–U20)</option>
                 <option value="odd">Odd Groups / Schools (U07–U19)</option>
                 <option value="auto">Auto-Detect Brackets</option>
+                <option value="custom">Custom Categories ({customCategories.length})</option>
               </select>
+
+              {tournamentConfig.ageGroupPreset === 'custom' && (
+                <button
+                  type="button"
+                  onClick={() => setCustomEditorOpen(!customEditorOpen)}
+                  style={{
+                    padding: '6px 10px',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    borderRadius: 'var(--radius-md)',
+                    background: customEditorOpen ? 'var(--accent-gold)' : 'var(--accent-gold-light)',
+                    color: customEditorOpen ? '#ffffff' : 'var(--accent-gold-dark)',
+                    border: '1px solid var(--accent-gold-border)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {customEditorOpen ? 'Hide Categories' : `Edit Categories (${customCategories.length})`}
+                </button>
+              )}
             </>
           )}
           {isTeam && (
@@ -546,6 +588,16 @@ export const WebNatTable: React.FC<WebNatTableProps> = ({
           </div>
         )}
       </div>
+
+      {/* Inline Custom Age Categories Editor when Custom preset is active */}
+      {!isTeam && tournamentConfig.ageGroupPreset === 'custom' && customEditorOpen && (
+        <div style={{ marginBottom: 14 }}>
+          <CustomCategoriesEditor
+            categories={customCategories}
+            onChange={onCustomCategoriesChange}
+          />
+        </div>
+      )}
 
       {/* Category Filter Chips & Search Bar */}
       <div

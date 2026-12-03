@@ -29,6 +29,7 @@ import type {
   SplitMode,
   TournamentType,
   AgeGroupPreset,
+  CustomAgeCategory,
   TournamentConfig,
 } from '../../core/types';
 
@@ -41,12 +42,14 @@ interface MobileImportViewProps {
   selectedTournamentType: TournamentType | null;
   cutoffDate: string;
   ageGroupPreset: AgeGroupPreset;
+  customCategories: CustomAgeCategory[];
   autoAssignFromCutoff: boolean;
   tournamentConfig: TournamentConfig;
   isSetupComplete: boolean;
   onSelectTournamentType: (type: TournamentType) => void;
   onCutoffDateChange: (date: string) => void;
   onAgeGroupPresetChange: (preset: AgeGroupPreset) => void;
+  onCustomCategoriesChange: (categories: CustomAgeCategory[]) => void;
   onAutoAssignChange: (autoAssign: boolean) => void;
 }
 
@@ -59,12 +62,14 @@ export const MobileImportView: React.FC<MobileImportViewProps> = ({
   selectedTournamentType,
   cutoffDate,
   ageGroupPreset,
+  customCategories,
   autoAssignFromCutoff,
   tournamentConfig,
   isSetupComplete,
   onSelectTournamentType,
   onCutoffDateChange,
   onAgeGroupPresetChange,
+  onCustomCategoriesChange,
   onAutoAssignChange,
 }) => {
   const [googleUrl, setGoogleUrl] = useState('');
@@ -79,11 +84,17 @@ export const MobileImportView: React.FC<MobileImportViewProps> = ({
 
   const ensureSetupComplete = (): boolean => {
     if (!isSetupComplete) {
-      setErrorMsg(
-        selectedTournamentType === 'individual'
-          ? 'Please enter the Age Cutoff Date in Step 1 first.'
-          : 'Please select Individual or Team Event in Step 1 first.'
-      );
+      if (selectedTournamentType === 'individual' && !cutoffDate) {
+        setErrorMsg('Please enter the Age Cutoff Date in Step 1 first.');
+      } else if (
+        selectedTournamentType === 'individual' &&
+        ageGroupPreset === 'custom' &&
+        customCategories.length === 0
+      ) {
+        setErrorMsg('Please add at least one Custom Age Category in Step 1 first.');
+      } else {
+        setErrorMsg('Please select Individual or Team Event in Step 1 first.');
+      }
       return false;
     }
     return true;
@@ -241,10 +252,12 @@ export const MobileImportView: React.FC<MobileImportViewProps> = ({
         selectedType={selectedTournamentType}
         cutoffDate={cutoffDate}
         ageGroupPreset={ageGroupPreset}
+        customCategories={customCategories}
         autoAssignFromCutoff={autoAssignFromCutoff}
         onSelectType={onSelectTournamentType}
         onCutoffDateChange={onCutoffDateChange}
         onAgeGroupPresetChange={onAgeGroupPresetChange}
+        onCustomCategoriesChange={onCustomCategoriesChange}
         onAutoAssignChange={onAutoAssignChange}
         compact
       />
@@ -309,8 +322,12 @@ export const MobileImportView: React.FC<MobileImportViewProps> = ({
         >
           <Lock size={15} style={{ flexShrink: 0 }} />
           <span>
-            {selectedTournamentType === 'individual'
+            {selectedTournamentType === 'individual' && !cutoffDate
               ? 'Enter the Age Cutoff Date in Step 1 above to unlock import.'
+              : selectedTournamentType === 'individual' &&
+                ageGroupPreset === 'custom' &&
+                customCategories.length === 0
+              ? 'Add at least one Custom Age Category in Step 1 above to unlock import.'
               : 'Select Individual or Team Event in Step 1 above to unlock import.'}
           </span>
         </div>

@@ -19,7 +19,7 @@
  */
 
 import { getClubNumberForCategory } from './sanitizer';
-import type { AgeGroupPreset } from './types';
+import type { AgeGroupPreset, CustomAgeCategory, CustomCategoryGender } from './types';
 
 export interface CategoryInfo {
   type: 'under' | 'over' | 'open';
@@ -403,8 +403,394 @@ export function detectAgeGroupPreset(
 }
 
 /**
+ * Creates a canonical CustomAgeCategory item with deterministic id and label.
+ */
+export function createCustomAgeCategory(
+  type: 'under' | 'over' | 'open',
+  age: number,
+  gender: CustomCategoryGender = 'both',
+  customLabel?: string
+): CustomAgeCategory {
+  const normalizedAge = type === 'open' ? 0 : Math.max(1, Math.min(99, Math.round(age)));
+  const id = `${type}_${normalizedAge}_${gender}`;
+  const paddedAge = String(normalizedAge).padStart(2, '0');
+
+  let label = (customLabel || '').trim();
+  if (!label) {
+    if (type === 'under') {
+      if (gender === 'boys') label = `Under ${paddedAge} Boys`;
+      else if (gender === 'girls') label = `Under ${paddedAge} Girls`;
+      else label = `Under ${paddedAge}`;
+    } else if (type === 'over') {
+      if (gender === 'boys') label = `Over ${paddedAge} Open`;
+      else if (gender === 'girls') label = `Over ${paddedAge} Girls`;
+      else label = `Over ${paddedAge}`;
+    } else {
+      label = gender === 'girls' ? 'Open Girls' : 'Open Category';
+    }
+  }
+
+  return {
+    id,
+    type,
+    age: normalizedAge,
+    gender,
+    label,
+  };
+}
+
+/**
+ * Deduplicates (by id) and sorts custom categories:
+ * Under (ascending age) -> Over (ascending age) -> Open, then both -> boys -> girls.
+ */
+export function sortAndDedupeCustomCategories(categories: CustomAgeCategory[]): CustomAgeCategory[] {
+  const map = new Map<string, CustomAgeCategory>();
+  for (const cat of categories) {
+    if (!map.has(cat.id)) {
+      map.set(cat.id, cat);
+    }
+  }
+
+  const typeOrder: Record<'under' | 'over' | 'open', number> = { under: 0, over: 1, open: 2 };
+  const genderOrder: Record<CustomCategoryGender, number> = { both: 0, boys: 1, girls: 2 };
+
+  return Array.from(map.values()).sort((a, b) => {
+    if (typeOrder[a.type] !== typeOrder[b.type]) {
+      return typeOrder[a.type] - typeOrder[b.type];
+    }
+    if (a.age !== b.age) {
+      return a.age - b.age;
+    }
+    return genderOrder[a.gender] - genderOrder[b.gender];
+  });
+}
+
+/**
+ * Formats a CustomAgeCategory for a specific player's Sex ('f' or '') and optional Playing Event,
+ * returning the final Category string and Swiss-Manager Clubnumber.
+ */
+export function formatCustomCategoryForPlayer(
+  cat: CustomAgeCategory,
+  sex: string,
+  eventText?: string
+): { category: string; clubnumber: string } {
+  const isGirl = sex === 'f';
+  const paddedAge = String(cat.age).padStart(2, '0');
+  let baseCategory = cat.label;
+
+  if (cat.gender === 'both') {
+    if (cat.type === 'under') {
+      baseCategory = `Under ${paddedAge} ${isGirl ? 'Girls' : 'Boys'}`;
+    } else if (cat.type === 'over') {
+      baseCategory = `Over ${paddedAge} ${isGirl ? 'Girls' : 'Open'}`;
+    } else {
+      baseCategory = isGirl ? 'Open Girls' : 'Open Category';
+    }
+  }
+
+  const fullCategory =
+    eventText && !baseCategory.toLowerCase().includes(eventText.toLowerCase())
+      ? `${baseCategory} - ${eventText}`
+      : baseCategory;
+
+  // If a custom category explicitly targets an Open section (e.g. "Over 15 Open" or "Open Category")
+  // with gender='boys', keep a single shared Clubnumber regardless of player's sex.
+  const isExplicitMixedOpen =
+    cat.gender === 'boys' && cat.label.toLowerCase().includes('open');
+  const clubnumber = getClubNumberForCategory(fullCategory, isExplicitMixedOpen ? '' : sex);
+
+  return { category: fullCategory, clubnumber };
+}
+
+/**
+ * Returns a concise Club# preview string for a CustomAgeCategory chip (e.g. "#61/#62", "#216").
+ */
+export function getCustomCategoryClubPreview(cat: CustomAgeCategory): string {
+  if (cat.gender === 'both') {
+    const boysClub = formatCustomCategoryForPlayer(cat, '').clubnumber;
+    const girlsClub = formatCustomCategoryForPlayer(cat, 'f').clubnumber;
+    return boysClub === girlsClub ? `#${boysClub}` : `#${boysClub}/#${girlsClub}`;
+  }
+  const club = formatCustomCategoryForPlayer(cat, cat.gender === 'girls' ? 'f' : '').clubnumber;
+  return club ? `#${club}` : '';
+}
+
+function detectGenderHintInClause(
+  clause: string,
+  shortCode?: string
+): { gender: CustomCategoryGender; hasOpenWord: boolean } {
+  const lower = clause.toLowerCase();
+  const code = (shortCode || '').toLowerCase();
+
+  const hasGirl =
+    code === 'g' ||
+    /\bgirls?\b/i.test(lower) ||
+    /\bfemales?\b/i.test(lower) ||
+    /\bwomen(?:'s|s)?\b/i.test(lower) ||
+    /\bladies\b/i.test(lower) ||
+    /\bb\s*\/\s*g\b/i.test(lower) ||
+    lower.includes('බාලිකා') ||
+    lower.includes('කාන්තා') ||
+    lower.includes('ගැහැණු');
+
+  const hasOpenWord = /\bopen\b/i.test(lower) || lower.includes('විවෘත');
+  const hasBoy =
+    code === 'b' ||
+    /\bboys?\b/i.test(lower) ||
+    /\bmales?\b/i.test(lower) ||
+    /\bb\s*\/\s*g\b/i.test(lower) ||
+    lower.includes('බාලක') ||
+    lower.includes('පිරිමි');
+
+  if (hasGirl && (hasBoy || hasOpenWord)) {
+    return { gender: 'both', hasOpenWord };
+  }
+  if (hasGirl) {
+    return { gender: 'girls', hasOpenWord };
+  }
+  if (hasBoy || hasOpenWord) {
+    return { gender: 'boys', hasOpenWord };
+  }
+  return { gender: 'both', hasOpenWord: false };
+}
+
+/**
+ * Parses messy / unorganized copy-pasted text (WhatsApp circulars, PDFs, Google Forms,
+ * bullet lists, comma-separated shorthands, Sinhala/English) into CustomAgeCategory items.
+ */
+export function parseCustomCategoriesFromText(rawText: string): CustomAgeCategory[] {
+  if (!rawText || !rawText.trim()) return [];
+
+  // Normalize bullets, dashes, smart quotes, and line breaks
+  let normalized = rawText
+    .replace(/\r\n?/g, '\n')
+    .replace(/[•▪◦●▸▹►➤➢✓✔☑■□★☆]/g, '\n')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/[’‘]/g, "'");
+
+  // Strip common list prefixes at the start of lines (e.g. "1. ", "2) ", "- ", "* ")
+  normalized = normalized
+    .split('\n')
+    .map(line => line.replace(/^\s*(?:[-*]|\d{1,2}[.)](?!\d))\s+/, '').trim())
+    .join('\n');
+
+  // Pre-expand grouped age lists:
+  // e.g. "Under 6, 8, 10, 12, 15", "U07/09/11/13", "Under 6, 8, 10 Girls"
+  const expandGroupedAges = (text: string): string => {
+    return text.replace(
+      /\b(under|below|u)\s*[-_.:/]?\s*0?(\d{1,2})((?:\s*(?:,|\/|&|\band\b)\s*0?\d{1,2})+)(?:\s+(boys\s*(?:&|\/|and)\s*girls|boys|girls|open))?/gi,
+      (full, prefix: string, firstNum: string, restNums: string, trailingGender?: string) => {
+        const nums = [parseInt(firstNum, 10)];
+        const restMatches = restNums.matchAll(/0?(\d{1,2})/g);
+        for (const m of restMatches) {
+          nums.push(parseInt(m[1], 10));
+        }
+        // Only expand if every number is a realistic youth chess bracket (4..25)
+        if (nums.some(n => isNaN(n) || n < 4 || n > 25)) {
+          return full;
+        }
+        const kw = prefix.toLowerCase() === 'u' ? 'Under' : prefix;
+        const suffix = trailingGender ? ` ${trailingGender.trim()}` : '';
+        return nums.map(n => `${kw} ${String(n).padStart(2, '0')}${suffix}`).join(', ');
+      }
+    );
+  };
+
+  const expandedLines = normalized.split('\n').map(expandGroupedAges);
+  const extracted: CustomAgeCategory[] = [];
+
+  for (const origLine of expandedLines) {
+    let line = origLine.trim();
+    if (!line) continue;
+
+    // Detect optional line-level heading gender (e.g., "Girls: Under 08, Under 10" or "Boys Section - U08, U10")
+    let lineDefaultGender: CustomCategoryGender | undefined;
+    const headingMatch = line.match(
+      /^(boys|male|girls|female|women|ladies|බාලක|බාලිකා)(?:\s*(?:section|division|categories?|events?|groups?))?\s*[:-]\s*(.+)$/i
+    );
+    if (headingMatch) {
+      const hLower = headingMatch[1].toLowerCase();
+      if (
+        hLower.includes('girl') ||
+        hLower.includes('female') ||
+        hLower.includes('women') ||
+        hLower.includes('ladies') ||
+        hLower.includes('බාලිකා')
+      ) {
+        lineDefaultGender = 'girls';
+      } else {
+        lineDefaultGender = 'boys';
+      }
+      line = headingMatch[2].trim();
+    }
+
+    // Mask out parenthetical birth-year / age-note hints like "(2016 & 2017)" or "(Born 2020 or after)"
+    // while keeping gender hints inside parens like "(Boys & Girls)"
+    line = line.replace(/\(([^)]*)\)/g, (_m, inner: string) => {
+      const hasGender =
+        /boys?|girls?|males?|females?|women|ladies|open|බාලක|බාලිකා|විවෘත/i.test(inner);
+      return hasGender ? ` ${inner} ` : ' ';
+    });
+
+    // Helper: inspect the local clause following a matched token up to separator or next category keyword
+    const getTrailingClause = (src: string, endIdx: number): { clause: string; consumedOpenEnd: number | null } => {
+      const tail = src.slice(endIdx);
+      const stopMatch = tail.match(
+        /[,;\n|]|(?=\b(?:under|below|over|above|u[-_.:/]?\d|o[-_.:/]?\d|\d{1,2}\s*\+|අවුරුදු)\b)|(?=\s+(?:&|and)\s+(?:open|under|over|u\d|o\d))/i
+      );
+      const clause = stopMatch && stopMatch.index !== undefined ? tail.slice(0, stopMatch.index) : tail;
+      // Check if "open" (or "විවෘත") appears immediately as part of this category's label (e.g. "Under 10 Open", "Over 15 Open")
+      const openInClause = clause.match(/^\s*(?:-\s*)?(?:open|විවෘත)\b/i);
+      const consumedOpenEnd =
+        openInClause && openInClause.index !== undefined
+          ? endIdx + openInClause.index + openInClause[0].length
+          : null;
+      return { clause, consumedOpenEnd };
+    };
+
+    const maskSpan = (src: string, start: number, end: number) =>
+      src.slice(0, start) + ' '.repeat(end - start) + src.slice(end);
+
+    let working = line;
+
+    // Pass 1: Over / Above / X+ categories
+    const overPatterns: { regex: RegExp; hasCode: boolean }[] = [
+      { regex: /\b(?:over|above)\s*[-_.:/]?\s*0?(\d{1,2})([bg])?\b/gi, hasCode: true },
+      { regex: /\bo\s*[-_.:/]?\s*0?(\d{1,2})([bg])?\b/gi, hasCode: true },
+      { regex: /\b0?(\d{1,2})\s*(?:\+|(?:years?\s+)?and\s+(?:over|above)\b)/gi, hasCode: false },
+      { regex: /(?:අවුරුදු|අවු\.?)?\s*0?(\d{1,2})\s*(?:න්\s*ඉහළ|ට\s*වැඩි|ඉහළ)/gu, hasCode: false },
+    ];
+
+    for (const { regex, hasCode } of overPatterns) {
+      let m: RegExpExecArray | null;
+      while ((m = regex.exec(working)) !== null) {
+        const age = parseInt(m[1], 10);
+        if (isNaN(age) || age < 5 || age > 80) continue;
+
+        const shortCode = hasCode ? m[2] : undefined;
+        const matchEnd = m.index + m[0].length;
+        const { clause, consumedOpenEnd } = getTrailingClause(working, matchEnd);
+        const { gender: clauseGender, hasOpenWord } = detectGenderHintInClause(clause, shortCode);
+        const effectiveGender: CustomCategoryGender =
+          clauseGender === 'both' && !shortCode && !hasOpenWord && lineDefaultGender
+            ? lineDefaultGender
+            : clauseGender;
+
+        const padded = String(age).padStart(2, '0');
+        const label =
+          effectiveGender === 'boys' && hasOpenWord
+            ? `Over ${padded} Open`
+            : undefined;
+        extracted.push(createCustomAgeCategory('over', age, effectiveGender, label));
+
+        const maskUntil = consumedOpenEnd ?? matchEnd;
+        working = maskSpan(working, m.index, maskUntil);
+      }
+    }
+
+    // Pass 2: Under / Below / U-X categories
+    const underPatterns: { regex: RegExp; hasCode: boolean }[] = [
+      { regex: /\b(?:under|below)\s*[-_.:/]?\s*0?(\d{1,2})([bg])?\b/gi, hasCode: true },
+      { regex: /\bu\s*[-_.:/]?\s*0?(\d{1,2})([bg])?\b/gi, hasCode: true },
+      { regex: /(?:අවුරුදු|අවු\.?)?\s*0?(\d{1,2})\s*(?:න්\s*පහළ|පහළ|අඩු)/gu, hasCode: false },
+    ];
+
+    for (const { regex, hasCode } of underPatterns) {
+      let m: RegExpExecArray | null;
+      while ((m = regex.exec(working)) !== null) {
+        const age = parseInt(m[1], 10);
+        if (isNaN(age) || age < 4 || age > 25) continue;
+
+        const shortCode = hasCode ? m[2] : undefined;
+        const matchEnd = m.index + m[0].length;
+        // Check prefix just before match for "Boys Under 12" or "Girls U15"
+        const prefixSlice = working.slice(Math.max(0, m.index - 20), m.index);
+        const prefixSeg = prefixSlice.split(/[,;\n|]/).pop() || '';
+        const { clause, consumedOpenEnd } = getTrailingClause(working, matchEnd);
+        const { gender: clauseGender, hasOpenWord } = detectGenderHintInClause(
+          `${prefixSeg} ${clause}`,
+          shortCode
+        );
+        const effectiveGender: CustomCategoryGender =
+          clauseGender === 'both' && !shortCode && !hasOpenWord && lineDefaultGender
+            ? lineDefaultGender
+            : clauseGender;
+
+        const padded = String(age).padStart(2, '0');
+        const label =
+          effectiveGender === 'boys' && hasOpenWord
+            ? `Under ${padded} Open`
+            : undefined;
+        extracted.push(createCustomAgeCategory('under', age, effectiveGender, label));
+
+        const maskUntil = consumedOpenEnd ?? matchEnd;
+        working = maskSpan(working, m.index, maskUntil);
+      }
+    }
+
+    // Pass 3: Standalone Open categories on remaining masked text
+    const segments = working.split(/[,;\n|/]+|\s+(?:and|&)\s+/i);
+    for (const seg of segments) {
+      const trimmedSeg = seg.trim();
+      if (!trimmedSeg) continue;
+      const lowerSeg = trimmedSeg.toLowerCase();
+
+      // Explicit Open phrases anywhere in segment
+      const isExplicitOpenPhrase =
+        /\bopen\s+(?:category|division|section|group|event|boys?|girls?|women(?:'s|s)?)\b/i.test(lowerSeg) ||
+        /\b(?:boys?|girls?|women(?:'s|s)?)\s+open\b/i.test(lowerSeg) ||
+        /\ball\s+ages\b/i.test(lowerSeg) ||
+        lowerSeg.includes('විවෘත');
+
+      // Bare "open" ONLY when the whole segment is essentially just "open"
+      const isBareOpenItem = /^(?:open|open\s*(?:category|all\s*ages)?)$/i.test(
+        trimmedSeg.replace(/[.:-]+$/g, '').trim()
+      );
+
+      if (isExplicitOpenPhrase || isBareOpenItem) {
+        const { gender } = detectGenderHintInClause(trimmedSeg);
+        // "Open Category" / "Open" without "Boys & Girls" -> single shared Open Category (gender 'boys' with Open label)
+        // Unless explicitly "Open Girls" or "Open Boys & Girls"
+        const hasGirl = /\bgirls?|female|women|ladies|බාලිකා|කාන්තා/i.test(lowerSeg);
+        const hasBoy = /\bboys?|male|බාලක|පිරිමි/i.test(lowerSeg);
+        let openGender: CustomCategoryGender = 'boys';
+        if (hasGirl && hasBoy) openGender = 'both';
+        else if (hasGirl) openGender = 'girls';
+        else if (gender === 'both' && lineDefaultGender) openGender = lineDefaultGender;
+
+        const openLabel =
+          openGender === 'girls'
+            ? 'Open Girls'
+            : openGender === 'both'
+            ? 'Open Category'
+            : 'Open Category';
+        extracted.push(createCustomAgeCategory('open', 0, openGender, openLabel));
+      }
+    }
+  }
+
+  // Pass 4: Bare integer list fallback (e.g. "6, 8, 10, 12, 15" or "7 9 11 13")
+  if (extracted.length === 0) {
+    const tokens = normalized
+      .split(/[\s,;/|&]+/)
+      .map(t => t.trim())
+      .filter(Boolean);
+    if (tokens.length > 0 && tokens.every(t => /^0?\d{1,2}$/.test(t))) {
+      const nums = tokens.map(t => parseInt(t, 10));
+      if (nums.every(n => n >= 4 && n <= 25)) {
+        for (const n of nums) {
+          extracted.push(createCustomAgeCategory('under', n, 'both'));
+        }
+      }
+    }
+  }
+
+  return sortAndDedupeCustomCategories(extracted);
+}
+
+/**
  * Determines the natural age category and individual club number for a player given their effective age.
- * Supports Even (U6..U20), Odd (U7..U19), and Auto presets, plus tournament-specific categories.
+ * Supports Even (U6..U20), Odd (U7..U19), Auto, and user-defined Custom categories.
  */
 export function getNaturalCategoryForAge(
   effectiveAge: number,
@@ -412,14 +798,68 @@ export function getNaturalCategoryForAge(
   eventText?: string,
   tournamentCategories?: string[],
   ageGroupPreset: AgeGroupPreset = 'auto',
-  defaultFallbackPreset: 'even' | 'odd' = 'even'
+  defaultFallbackPreset: 'even' | 'odd' = 'even',
+  customCategories?: CustomAgeCategory[]
 ): { category: string; clubnumber: string } {
   const isGirl = sex === 'f';
   const genderLabel = isGirl ? 'Girls' : 'Boys';
 
+  // 0. User-defined Custom Categories take authoritative precedence when ageGroupPreset === 'custom'
+  if (ageGroupPreset === 'custom' && customCategories && customCategories.length > 0) {
+    const sortedCustom = sortAndDedupeCustomCategories(customCategories);
+    const compatible = sortedCustom.filter(
+      c => c.gender === 'both' || (isGirl ? c.gender === 'girls' : c.gender === 'boys')
+    );
+    const pool = compatible.length > 0 ? compatible : sortedCustom;
+
+    const unders = pool.filter(c => c.type === 'under').sort((a, b) => a.age - b.age);
+    const matchedUnder = unders.find(c => effectiveAge <= c.age);
+    if (matchedUnder) {
+      return formatCustomCategoryForPlayer(matchedUnder, sex, eventText);
+    }
+
+    const overs = pool.filter(c => c.type === 'over').sort((a, b) => b.age - a.age);
+    const matchedOver = overs.find(c => effectiveAge >= c.age);
+    if (matchedOver) {
+      return formatCustomCategoryForPlayer(matchedOver, sex, eventText);
+    }
+
+    const opens = pool.filter(c => c.type === 'open');
+    if (opens.length > 0) {
+      return formatCustomCategoryForPlayer(opens[0], sex, eventText);
+    }
+
+    // Cross-gender mixed-open fallback (e.g. tournament defines "Over 15 Open" with gender='boys' and no "Over 15 Girls")
+    const mixedOvers = sortedCustom
+      .filter(c => c.type === 'over' && c.label.toLowerCase().includes('open'))
+      .sort((a, b) => b.age - a.age);
+    const matchedMixedOver = mixedOvers.find(c => effectiveAge >= c.age);
+    if (matchedMixedOver) {
+      return formatCustomCategoryForPlayer(matchedMixedOver, sex, eventText);
+    }
+
+    const mixedOpens = sortedCustom.filter(
+      c => c.type === 'open' && c.label.toLowerCase().includes('open')
+    );
+    if (mixedOpens.length > 0) {
+      return formatCustomCategoryForPlayer(mixedOpens[0], sex, eventText);
+    }
+
+    // Fallback when player is older than all custom Under brackets and no Over/Open was defined
+    const fallbackOpen = isGirl ? 'Open Girls' : 'Open Category';
+    const fullFallback =
+      eventText && !fallbackOpen.includes(eventText) ? `${fallbackOpen} - ${eventText}` : fallbackOpen;
+    return {
+      category: fullFallback,
+      clubnumber: getClubNumberForCategory(fullFallback, sex),
+    };
+  }
+
   const resolvedPreset: 'even' | 'odd' =
     ageGroupPreset === 'auto'
       ? detectAgeGroupPreset(tournamentCategories, defaultFallbackPreset)
+      : ageGroupPreset === 'custom'
+      ? defaultFallbackPreset
       : ageGroupPreset;
 
   // If available tournament categories are known and we are in 'auto' mode (or matching existing sheet labels),
@@ -601,10 +1041,26 @@ export function validatePlayerAge(
   cutoffDateOrYear?: string | number,
   tournamentCategories?: string[],
   ageGroupPreset: AgeGroupPreset = 'auto',
-  defaultFallbackPreset: 'even' | 'odd' = 'even'
+  defaultFallbackPreset: 'even' | 'odd' = 'even',
+  customCategories?: CustomAgeCategory[]
 ): AgeValidationResult {
   const cutoffDate = normalizeCutoffDate(cutoffDateOrYear);
-  const inputClubNumber = getClubNumberForCategory(inputCategory, sex);
+  const parsedInputForClub = parseCategoryString(inputCategory, sex);
+  const isCustomMixedOpenInput =
+    ageGroupPreset === 'custom' &&
+    Boolean(
+      customCategories?.some(
+        c =>
+          c.gender === 'boys' &&
+          c.label.toLowerCase().includes('open') &&
+          c.type === parsedInputForClub.type &&
+          c.age === parsedInputForClub.age
+      )
+    );
+  const inputClubNumber = getClubNumberForCategory(
+    inputCategory,
+    isCustomMixedOpenInput ? '' : sex
+  );
 
   const ageDetails = calculateAgeAtCutoff(birthday, cutoffDate);
 
@@ -638,7 +1094,8 @@ export function validatePlayerAge(
     eventText,
     tournamentCategories,
     ageGroupPreset,
-    defaultFallbackPreset
+    defaultFallbackPreset,
+    customCategories
   );
 
   // If input category is blank: natural category is assigned directly from Cutoff Date - Birthday

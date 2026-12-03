@@ -13,6 +13,7 @@ import type {
   SplitMode,
   TournamentConfig,
   AgeGroupPreset,
+  CustomAgeCategory,
 } from './types';
 import {
   validatePlayerAge,
@@ -23,6 +24,11 @@ import {
   parseCategoryString,
   extractEventSuffix,
   getTeamDivisionPrefix,
+  parseCustomCategoriesFromText,
+  createCustomAgeCategory,
+  sortAndDedupeCustomCategories,
+  getCustomCategoryClubPreview,
+  formatCustomCategoryForPlayer,
 } from './ageValidator';
 
 export {
@@ -32,6 +38,11 @@ export {
   calculateAgeAtCutoff,
   normalizeCutoffDate,
   getTeamDivisionPrefix,
+  parseCustomCategoriesFromText,
+  createCustomAgeCategory,
+  sortAndDedupeCustomCategories,
+  getCustomCategoryClubPreview,
+  formatCustomCategoryForPlayer,
 };
 
 /**
@@ -1060,6 +1071,8 @@ export function sanitizePlayerRow(
   const flags: string[] = [];
   const tournamentType = tournamentConfig?.tournamentType || 'individual';
   const ageGroupPreset: AgeGroupPreset = tournamentConfig?.ageGroupPreset || 'auto';
+  const customCategories: CustomAgeCategory[] | undefined = tournamentConfig?.customCategories;
+  const hasCustomCategories = ageGroupPreset === 'custom' && Boolean(customCategories && customCategories.length > 0);
   const defaultFallbackPreset: 'even' | 'odd' = tournamentType === 'team' ? 'odd' : 'even';
   const autoAssignFromCutoff = Boolean(tournamentConfig?.autoAssignFromCutoff);
 
@@ -1232,9 +1245,10 @@ export function sanitizePlayerRow(
       birthday,
       sex,
       effectiveCutoff,
-      autoAssignFromCutoff ? undefined : tournamentCategories,
+      autoAssignFromCutoff || hasCustomCategories ? undefined : tournamentCategories,
       ageGroupPreset,
-      defaultFallbackPreset
+      defaultFallbackPreset,
+      customCategories
     );
 
     // Preserve event suffix when auto-assigning from cutoff
@@ -1242,7 +1256,17 @@ export function sanitizePlayerRow(
     dobCategory = autoAssignFromCutoff && eventSuffix && ageRes.expectedCategory && !ageRes.expectedCategory.includes(eventSuffix)
       ? `${ageRes.expectedCategory} - ${eventSuffix}`
       : ageRes.expectedCategory;
-    dobClubnumber = dobCategory ? getClubNumberForCategory(dobCategory, sex) : ageRes.expectedClubNumber;
+    const isMixedOpenCustom =
+      hasCustomCategories &&
+      Boolean(dobCategory) &&
+      dobCategory.toLowerCase().includes('open') &&
+      !dobCategory.toLowerCase().includes('girl');
+    dobClubnumber =
+      dobCategory === ageRes.expectedCategory
+        ? ageRes.expectedClubNumber
+        : dobCategory
+        ? getClubNumberForCategory(dobCategory, isMixedOpenCustom ? '' : sex)
+        : ageRes.expectedClubNumber;
     ageMismatchReason = ageRes.reason;
     isOverAge = ageRes.isOverAge;
     calculatedAgeYears = ageRes.calculatedAgeYears ?? undefined;
@@ -1275,8 +1299,14 @@ export function sanitizePlayerRow(
   let clubnumber = autoAssignFromCutoff ? '' : trimmedRawClubNumber;
 
   if (!clubnumber && tournamentType === 'individual') {
-    if (finalCategory) {
-      clubnumber = getClubNumberForCategory(finalCategory, sex);
+    if ((autoAssignFromCutoff || !rawCategory) && dobClubnumber) {
+      clubnumber = dobClubnumber;
+    } else if (finalCategory) {
+      const isMixedOpenCustom =
+        hasCustomCategories &&
+        finalCategory.toLowerCase().includes('open') &&
+        !finalCategory.toLowerCase().includes('girl');
+      clubnumber = getClubNumberForCategory(finalCategory, isMixedOpenCustom ? '' : sex);
     } else if (dobClubnumber) {
       clubnumber = dobClubnumber;
     }
@@ -1346,6 +1376,8 @@ export function recalculateRecordFlags(
   const flags: string[] = [];
   const tournamentType = tournamentConfig?.tournamentType || 'individual';
   const ageGroupPreset: AgeGroupPreset = tournamentConfig?.ageGroupPreset || 'auto';
+  const customCategories: CustomAgeCategory[] | undefined = tournamentConfig?.customCategories;
+  const hasCustomCategories = ageGroupPreset === 'custom' && Boolean(customCategories && customCategories.length > 0);
   const defaultFallbackPreset: 'even' | 'odd' = tournamentType === 'team' ? 'odd' : 'even';
 
   // 1. Check FIDE ID
@@ -1398,9 +1430,10 @@ export function recalculateRecordFlags(
       r.Birthday,
       r.Sex,
       effectiveCutoff,
-      tournamentCategories,
+      hasCustomCategories ? undefined : tournamentCategories,
       ageGroupPreset,
-      defaultFallbackPreset
+      defaultFallbackPreset,
+      customCategories
     );
     r.dobCategory = ageRes.expectedCategory;
     r.dobClubnumber = ageRes.expectedClubNumber;
@@ -1450,16 +1483,21 @@ export function reapplyTournamentConfig(
   const forceCutoffCat = Boolean(config.autoAssignFromCutoff || options?.forceAssignCategoriesFromCutoff);
   const defaultFallbackPreset: 'even' | 'odd' = config.tournamentType === 'team' ? 'odd' : 'even';
 
-  // Collect sheet categories when not forcing pure cutoff-bracket overrides
-  const sheetCategories = forceCutoffCat
-    ? undefined
-    : Array.from(new Set(records.map(r => r.rawCategory || r.Category).filter(Boolean)));
+  // Collect sheet categories when not forcing pure cutoff-bracket overrides or custom categories
+  const hasCustomCategories =
+    config.ageGroupPreset === 'custom' && (config.customCategories?.length ?? 0) > 0;
+  const effectiveSheetCategories =
+    forceCutoffCat || hasCustomCategories
+      ? undefined
+      : Array.from(new Set(records.map(r => r.rawCategory || r.Category).filter(Boolean)));
 
   let updated = records.map(r => {
     const clone: NatRecord = { ...r };
     const baseCategory = forceCutoffCat
       ? ''
       : (clone.rawCategory ?? clone.Category ?? '');
+
+    let derivedClubnumberFromCutoff: string | undefined;
 
     if (config.tournamentType === 'individual' && clone.Birthday) {
       const { isInvalid } = sanitizeBirthday(clone.Birthday, baseCategory);
@@ -1469,9 +1507,10 @@ export function reapplyTournamentConfig(
           clone.Birthday,
           clone.Sex,
           config.cutoffDate,
-          sheetCategories,
+          effectiveSheetCategories,
           config.ageGroupPreset,
-          defaultFallbackPreset
+          defaultFallbackPreset,
+          config.customCategories
         );
         const eventSuffix = extractEventSuffix(clone.rawCategory || clone.Category || '');
         const derivedCat =
@@ -1481,6 +1520,14 @@ export function reapplyTournamentConfig(
 
         if (forceCutoffCat || !baseCategory) {
           clone.Category = derivedCat || clone.Category;
+          const isMixedOpenCustom =
+            hasCustomCategories &&
+            clone.Category.toLowerCase().includes('open') &&
+            !clone.Category.toLowerCase().includes('girl');
+          derivedClubnumberFromCutoff =
+            derivedCat === ageRes.expectedCategory
+              ? ageRes.expectedClubNumber
+              : getClubNumberForCategory(clone.Category, isMixedOpenCustom ? '' : clone.Sex);
         } else {
           clone.Category = clone.Category || baseCategory;
         }
@@ -1491,12 +1538,18 @@ export function reapplyTournamentConfig(
     if (config.tournamentType === 'individual') {
       if (!forceCutoffCat && clone.rawClubnumber) {
         clone.Clubnumber = clone.rawClubnumber;
+      } else if (derivedClubnumberFromCutoff) {
+        clone.Clubnumber = derivedClubnumberFromCutoff;
       } else {
-        clone.Clubnumber = getClubNumberForCategory(clone.Category, clone.Sex);
+        const isMixedOpenCustom =
+          hasCustomCategories &&
+          clone.Category.toLowerCase().includes('open') &&
+          !clone.Category.toLowerCase().includes('girl');
+        clone.Clubnumber = getClubNumberForCategory(clone.Category, isMixedOpenCustom ? '' : clone.Sex);
       }
     }
 
-    clone.flags = recalculateRecordFlags(clone, config.cutoffDate, sheetCategories, config);
+    clone.flags = recalculateRecordFlags(clone, config.cutoffDate, effectiveSheetCategories, config);
     return clone;
   });
 

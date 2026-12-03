@@ -1,15 +1,18 @@
 import React from 'react';
 import { User, Users, Calendar, CheckCircle2, Sparkles, ShieldAlert, Layers } from 'lucide-react';
-import type { AgeGroupPreset, TournamentType } from '../../core/types';
+import type { AgeGroupPreset, CustomAgeCategory, TournamentType } from '../../core/types';
+import { CustomCategoriesEditor } from './CustomCategoriesEditor';
 
 export interface TournamentSetupCardProps {
   selectedType: TournamentType | null;
   cutoffDate: string;
   ageGroupPreset: AgeGroupPreset;
+  customCategories: CustomAgeCategory[];
   autoAssignFromCutoff: boolean;
   onSelectType: (type: TournamentType) => void;
   onCutoffDateChange: (date: string) => void;
   onAgeGroupPresetChange: (preset: AgeGroupPreset) => void;
+  onCustomCategoriesChange: (categories: CustomAgeCategory[]) => void;
   onAutoAssignChange: (autoAssign: boolean) => void;
   compact?: boolean;
 }
@@ -18,16 +21,21 @@ export const TournamentSetupCard: React.FC<TournamentSetupCardProps> = ({
   selectedType,
   cutoffDate,
   ageGroupPreset,
+  customCategories,
   autoAssignFromCutoff,
   onSelectType,
   onCutoffDateChange,
   onAgeGroupPresetChange,
+  onCustomCategoriesChange,
   onAutoAssignChange,
   compact = false,
 }) => {
   const currentYear = new Date().getFullYear();
   const isComplete =
-    selectedType === 'team' || (selectedType === 'individual' && Boolean(cutoffDate));
+    selectedType === 'team' ||
+    (selectedType === 'individual' &&
+      Boolean(cutoffDate) &&
+      (ageGroupPreset !== 'custom' || customCategories.length > 0));
 
   const presets = [
     { label: `Jan 1, ${currentYear} (FIDE)`, value: `${currentYear}-01-01` },
@@ -385,6 +393,13 @@ export const TournamentSetupCard: React.FC<TournamentSetupCardProps> = ({
                 { id: 'even' as AgeGroupPreset, label: 'Even (U06–U20)' },
                 { id: 'odd' as AgeGroupPreset, label: 'Odd / Schools (U07–U19)' },
                 { id: 'auto' as AgeGroupPreset, label: 'Auto-Detect' },
+                {
+                  id: 'custom' as AgeGroupPreset,
+                  label:
+                    customCategories.length > 0
+                      ? `Custom (${customCategories.length})`
+                      : 'Custom Categories',
+                },
               ].map(opt => {
                 const active = ageGroupPreset === opt.id;
                 return (
@@ -458,6 +473,14 @@ export const TournamentSetupCard: React.FC<TournamentSetupCardProps> = ({
                 Keep Sheet Division &amp; Flag Mismatches
               </button>
             </div>
+
+            {ageGroupPreset === 'custom' && (
+              <CustomCategoriesEditor
+                categories={customCategories}
+                onChange={onCustomCategoriesChange}
+                compact={compact}
+              />
+            )}
           </div>
         </div>
       )}

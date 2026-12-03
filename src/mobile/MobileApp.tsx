@@ -14,6 +14,7 @@ import type {
   SplitMode,
   TournamentType,
   AgeGroupPreset,
+  CustomAgeCategory,
   TournamentConfig,
 } from '../core/types';
 
@@ -32,12 +33,14 @@ export interface MobileAppProps {
   selectedTournamentType: TournamentType | null;
   cutoffDate: string;
   ageGroupPreset: AgeGroupPreset;
+  customCategories: CustomAgeCategory[];
   autoAssignFromCutoff: boolean;
   tournamentConfig: TournamentConfig;
   isSetupComplete: boolean;
   onSelectTournamentType: (type: TournamentType) => void;
   onCutoffDateChange: (date: string) => void;
   onAgeGroupPresetChange: (preset: AgeGroupPreset) => void;
+  onCustomCategoriesChange: (categories: CustomAgeCategory[]) => void;
   onAutoAssignChange: (autoAssign: boolean) => void;
 }
 
@@ -53,12 +56,14 @@ export const MobileApp: React.FC<MobileAppProps> = ({
   selectedTournamentType,
   cutoffDate,
   ageGroupPreset,
+  customCategories,
   autoAssignFromCutoff,
   tournamentConfig,
   isSetupComplete,
   onSelectTournamentType,
   onCutoffDateChange,
   onAgeGroupPresetChange,
+  onCustomCategoriesChange,
   onAutoAssignChange,
 }) => {
   const [activeTab, setActiveTab] = useState<MobileTab>(
@@ -122,12 +127,14 @@ export const MobileApp: React.FC<MobileAppProps> = ({
             selectedTournamentType={selectedTournamentType}
             cutoffDate={cutoffDate}
             ageGroupPreset={ageGroupPreset}
+            customCategories={customCategories}
             autoAssignFromCutoff={autoAssignFromCutoff}
             tournamentConfig={tournamentConfig}
             isSetupComplete={isSetupComplete}
             onSelectTournamentType={onSelectTournamentType}
             onCutoffDateChange={onCutoffDateChange}
             onAgeGroupPresetChange={onAgeGroupPresetChange}
+            onCustomCategoriesChange={onCustomCategoriesChange}
             onAutoAssignChange={onAutoAssignChange}
           />
         )}

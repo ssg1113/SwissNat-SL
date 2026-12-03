@@ -14,6 +14,7 @@ import type {
   SplitMode,
   TournamentType,
   AgeGroupPreset,
+  CustomAgeCategory,
   TournamentConfig,
 } from '../core/types';
 
@@ -32,12 +33,14 @@ export interface WebAppProps {
   selectedTournamentType: TournamentType | null;
   cutoffDate: string;
   ageGroupPreset: AgeGroupPreset;
+  customCategories: CustomAgeCategory[];
   autoAssignFromCutoff: boolean;
   tournamentConfig: TournamentConfig;
   isSetupComplete: boolean;
   onSelectTournamentType: (type: TournamentType) => void;
   onCutoffDateChange: (date: string) => void;
   onAgeGroupPresetChange: (preset: AgeGroupPreset) => void;
+  onCustomCategoriesChange: (categories: CustomAgeCategory[]) => void;
   onAutoAssignChange: (autoAssign: boolean) => void;
 }
 
@@ -54,12 +57,14 @@ export const WebApp: React.FC<WebAppProps> = ({
   selectedTournamentType,
   cutoffDate,
   ageGroupPreset,
+  customCategories,
   autoAssignFromCutoff,
   tournamentConfig,
   isSetupComplete,
   onSelectTournamentType,
   onCutoffDateChange,
   onAgeGroupPresetChange,
+  onCustomCategoriesChange,
   onAutoAssignChange,
 }) => {
   const [activeTab, setActiveTab] = useState<'upload' | 'table'>('upload');
@@ -178,12 +183,14 @@ export const WebApp: React.FC<WebAppProps> = ({
             selectedTournamentType={selectedTournamentType}
             cutoffDate={cutoffDate}
             ageGroupPreset={ageGroupPreset}
+            customCategories={customCategories}
             autoAssignFromCutoff={autoAssignFromCutoff}
             tournamentConfig={tournamentConfig}
             isSetupComplete={isSetupComplete}
             onSelectTournamentType={onSelectTournamentType}
             onCutoffDateChange={onCutoffDateChange}
             onAgeGroupPresetChange={onAgeGroupPresetChange}
+            onCustomCategoriesChange={onCustomCategoriesChange}
             onAutoAssignChange={onAutoAssignChange}
           />
         )}
@@ -200,9 +207,11 @@ export const WebApp: React.FC<WebAppProps> = ({
             onSelectCategory={onSelectCategory}
             onNotify={onNotify}
             tournamentConfig={tournamentConfig}
+            customCategories={customCategories}
             onSelectTournamentType={onSelectTournamentType}
             onCutoffDateChange={onCutoffDateChange}
             onAgeGroupPresetChange={onAgeGroupPresetChange}
+            onCustomCategoriesChange={onCustomCategoriesChange}
             onAutoAssignChange={onAutoAssignChange}
           />
         )}

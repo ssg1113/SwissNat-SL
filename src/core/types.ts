@@ -22,15 +22,27 @@ export type SplitMode = 'surname_first' | 'initials_first';
 
 export type TournamentType = 'individual' | 'team';
 
-export type AgeGroupPreset = 'even' | 'odd' | 'auto';
+export type AgeGroupPreset = 'even' | 'odd' | 'auto' | 'custom';
+
+export type CustomCategoryGender = 'both' | 'boys' | 'girls';
+
+export interface CustomAgeCategory {
+  id: string; // e.g. 'under_15_both', 'over_15_boys', 'open_both'
+  type: 'under' | 'over' | 'open';
+  age: number; // Numeric limit for 'under'/'over', 0 for 'open'
+  gender: CustomCategoryGender; // 'both' splits into Boys/Girls automatically; 'boys' = Boys/Open; 'girls' = Girls only
+  label: string; // Canonical label, e.g. 'Under 15', 'Under 15 Boys', 'Over 15 Open', 'Open Category'
+}
 
 export interface TournamentConfig {
   /** Whether this tournament is an Individual event or a Team event */
   tournamentType: TournamentType;
   /** Cutoff date in YYYY-MM-DD format used for Age = Cutoff Date - Player's Birthday */
   cutoffDate: string;
-  /** Age bracket preset: 'even' (U6-U20), 'odd' (U7-U19), or 'auto' */
+  /** Age bracket preset: 'even' (U6-U20), 'odd' (U7-U19), 'auto', or 'custom' */
   ageGroupPreset: AgeGroupPreset;
+  /** User-defined age categories used when ageGroupPreset === 'custom' */
+  customCategories?: CustomAgeCategory[];
   /** When true, always assigns Category & Clubnumber from Cutoff Date - Birthday (overriding sheet category) */
   autoAssignFromCutoff?: boolean;
 }

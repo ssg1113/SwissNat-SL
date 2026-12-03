@@ -22,6 +22,7 @@ import type {
   SplitMode,
   TournamentType,
   AgeGroupPreset,
+  CustomAgeCategory,
   TournamentConfig,
 } from '../../core/types';
 import { downloadNatXls, downloadNatXlsx } from '../../core/natBuilder';
@@ -44,12 +45,14 @@ export interface WebImportTabProps {
   selectedTournamentType: TournamentType | null;
   cutoffDate: string;
   ageGroupPreset: AgeGroupPreset;
+  customCategories: CustomAgeCategory[];
   autoAssignFromCutoff: boolean;
   tournamentConfig: TournamentConfig;
   isSetupComplete: boolean;
   onSelectTournamentType: (type: TournamentType) => void;
   onCutoffDateChange: (date: string) => void;
   onAgeGroupPresetChange: (preset: AgeGroupPreset) => void;
+  onCustomCategoriesChange: (categories: CustomAgeCategory[]) => void;
   onAutoAssignChange: (autoAssign: boolean) => void;
 }
 
@@ -63,12 +66,14 @@ export const WebImportTab: React.FC<WebImportTabProps> = ({
   selectedTournamentType,
   cutoffDate,
   ageGroupPreset,
+  customCategories,
   autoAssignFromCutoff,
   tournamentConfig,
   isSetupComplete,
   onSelectTournamentType,
   onCutoffDateChange,
   onAgeGroupPresetChange,
+  onCustomCategoriesChange,
   onAutoAssignChange,
 }) => {
   const [googleSheetUrl, setGoogleSheetUrl] = useState('');
@@ -80,11 +85,19 @@ export const WebImportTab: React.FC<WebImportTabProps> = ({
 
   const requireSetup = (): boolean => {
     if (!isSetupComplete) {
-      setErrorMessage(
-        selectedTournamentType === 'individual'
-          ? 'Please enter the Age Cutoff Date in Step 1 before importing players.'
-          : 'Please select the Tournament Type (Individual or Team Event) in Step 1 first.'
-      );
+      if (selectedTournamentType === 'individual' && !cutoffDate) {
+        setErrorMessage('Please enter the Age Cutoff Date in Step 1 before importing players.');
+      } else if (
+        selectedTournamentType === 'individual' &&
+        ageGroupPreset === 'custom' &&
+        customCategories.length === 0
+      ) {
+        setErrorMessage(
+          'Please add at least one Custom Age Category in Step 1 (paste unorganized text or add one by one) before importing players.'
+        );
+      } else {
+        setErrorMessage('Please select the Tournament Type (Individual or Team Event) in Step 1 first.');
+      }
       return false;
     }
     return true;
@@ -203,10 +216,12 @@ export const WebImportTab: React.FC<WebImportTabProps> = ({
         selectedType={selectedTournamentType}
         cutoffDate={cutoffDate}
         ageGroupPreset={ageGroupPreset}
+        customCategories={customCategories}
         autoAssignFromCutoff={autoAssignFromCutoff}
         onSelectType={onSelectTournamentType}
         onCutoffDateChange={onCutoffDateChange}
         onAgeGroupPresetChange={onAgeGroupPresetChange}
+        onCustomCategoriesChange={onCustomCategoriesChange}
         onAutoAssignChange={onAutoAssignChange}
       />
 
@@ -440,9 +455,15 @@ export const WebImportTab: React.FC<WebImportTabProps> = ({
           >
             <Lock size={16} style={{ flexShrink: 0 }} />
             <span>
-              {selectedTournamentType === 'individual' ? (
+              {selectedTournamentType === 'individual' && !cutoffDate ? (
                 <>
                   Enter the <strong>Age Cutoff Date</strong> in Step 1 above before importing players.
+                </>
+              ) : selectedTournamentType === 'individual' &&
+                ageGroupPreset === 'custom' &&
+                customCategories.length === 0 ? (
+                <>
+                  Add at least one <strong>Custom Age Category</strong> in Step 1 above (paste text or add one by one) before importing players.
                 </>
               ) : (
                 <>

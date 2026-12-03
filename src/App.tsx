@@ -10,6 +10,7 @@ import type {
   SplitMode,
   TournamentType,
   AgeGroupPreset,
+  CustomAgeCategory,
   TournamentConfig,
 } from './core/types';
 
@@ -22,6 +23,7 @@ export function App() {
   const [selectedTournamentType, setSelectedTournamentType] = useState<TournamentType | null>(null);
   const [cutoffDate, setCutoffDate] = useState<string>('');
   const [ageGroupPreset, setAgeGroupPreset] = useState<AgeGroupPreset>('even');
+  const [customCategories, setCustomCategories] = useState<CustomAgeCategory[]>([]);
   const [presetManuallySet, setPresetManuallySet] = useState<boolean>(false);
   const [autoAssignFromCutoff, setAutoAssignFromCutoff] = useState<boolean>(true);
   const [autoAssignManuallySet, setAutoAssignManuallySet] = useState<boolean>(false);
@@ -42,11 +44,13 @@ export function App() {
     nextType: TournamentType | null = selectedTournamentType,
     nextCutoff: string = cutoffDate,
     nextPreset: AgeGroupPreset = ageGroupPreset,
-    nextAutoAssign: boolean = autoAssignFromCutoff
+    nextAutoAssign: boolean = autoAssignFromCutoff,
+    nextCustomCategories: CustomAgeCategory[] = customCategories
   ): TournamentConfig => ({
     tournamentType: nextType || 'individual',
     cutoffDate: nextCutoff || `${new Date().getFullYear()}-01-01`,
     ageGroupPreset: nextPreset,
+    customCategories: nextCustomCategories,
     autoAssignFromCutoff: nextAutoAssign,
   });
 
@@ -109,11 +113,39 @@ export function App() {
   const handleAgeGroupPresetChange = (preset: AgeGroupPreset) => {
     setPresetManuallySet(true);
     setAgeGroupPreset(preset);
-    if (records.length > 0) {
-      const cfg = buildEffectiveConfig(selectedTournamentType, cutoffDate, preset, autoAssignFromCutoff);
+    if (records.length > 0 && (preset !== 'custom' || customCategories.length > 0)) {
+      const cfg = buildEffectiveConfig(
+        selectedTournamentType,
+        cutoffDate,
+        preset,
+        autoAssignFromCutoff,
+        customCategories
+      );
+      const label =
+        preset === 'odd'
+          ? 'Odd (U07–U19)'
+          : preset === 'even'
+          ? 'Even (U06–U20)'
+          : preset === 'custom'
+          ? `Custom (${customCategories.length} categories)`
+          : 'Auto-Detect';
+      recalculateLoadedRecords(cfg, `Updated age brackets to ${label}!`);
+    }
+  };
+
+  const handleCustomCategoriesChange = (nextCategories: CustomAgeCategory[]) => {
+    setCustomCategories(nextCategories);
+    if (records.length > 0 && ageGroupPreset === 'custom' && nextCategories.length > 0) {
+      const cfg = buildEffectiveConfig(
+        selectedTournamentType,
+        cutoffDate,
+        'custom',
+        autoAssignFromCutoff,
+        nextCategories
+      );
       recalculateLoadedRecords(
         cfg,
-        `Updated age brackets to ${preset === 'odd' ? 'Odd (U07–U19)' : preset === 'even' ? 'Even (U06–U20)' : 'Auto-Detect'}!`
+        `Recalculated player age groups & Club Numbers using ${nextCategories.length} custom categories!`
       );
     }
   };
@@ -148,7 +180,9 @@ export function App() {
   const tournamentConfig = buildEffectiveConfig();
   const isSetupComplete =
     selectedTournamentType === 'team' ||
-    (selectedTournamentType === 'individual' && Boolean(cutoffDate));
+    (selectedTournamentType === 'individual' &&
+      Boolean(cutoffDate) &&
+      (ageGroupPreset !== 'custom' || customCategories.length > 0));
 
   const sharedProps = {
     records,
@@ -165,12 +199,14 @@ export function App() {
     selectedTournamentType,
     cutoffDate,
     ageGroupPreset,
+    customCategories,
     autoAssignFromCutoff,
     tournamentConfig,
     isSetupComplete,
     onSelectTournamentType: handleSelectTournamentType,
     onCutoffDateChange: handleCutoffDateChange,
     onAgeGroupPresetChange: handleAgeGroupPresetChange,
+    onCustomCategoriesChange: handleCustomCategoriesChange,
     onAutoAssignChange: handleAutoAssignChange,
   };
 
