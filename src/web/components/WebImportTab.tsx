@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   UploadCloud,
   Link as LinkIcon,
-  CheckCircle,
   CheckCircle2,
   AlertCircle,
   Sparkles,
@@ -13,7 +12,6 @@ import {
   Download,
   FileSpreadsheet,
   Table,
-  Lock,
 } from 'lucide-react';
 import type {
   RawPlayerRow,
@@ -80,7 +78,6 @@ export const WebImportTab: React.FC<WebImportTabProps> = ({
   const [clipboardText, setClipboardText] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [activeImportMethod, setActiveImportMethod] = useState<'upload' | 'paste' | 'url'>('upload');
 
   const requireSetup = (): boolean => {
@@ -107,7 +104,7 @@ export const WebImportTab: React.FC<WebImportTabProps> = ({
   const processRawRows = (rawRows: any[], mappingOverride?: ColumnMapping) => {
     if (!requireSetup()) return;
     try {
-      const { records, rows, mapping, wasWideTeamSheet, teamCount } = buildRecordsFromRows(
+      const { records, rows, mapping } = buildRecordsFromRows(
         rawRows,
         splitMode,
         mappingOverride,
@@ -115,20 +112,6 @@ export const WebImportTab: React.FC<WebImportTabProps> = ({
         tournamentConfig
       );
       onRecordsImported(records, rows, mapping);
-      if (wasWideTeamSheet) {
-        setSuccessMessage(
-          `Expanded ${teamCount} team rows into ${records.length} player rows (1 row per player, team names preserved, Club Numbers assigned)!`
-        );
-      } else if (tournamentConfig.tournamentType === 'team') {
-        const uniqueTeams = new Set(records.map(r => r.Clubnumber).filter(Boolean)).size;
-        setSuccessMessage(
-          `Processed ${records.length} team players across ${uniqueTeams} teams!`
-        );
-      } else {
-        setSuccessMessage(
-          `Successfully processed ${records.length} registrations (Individual Event, Cutoff: ${tournamentConfig.cutoffDate})!`
-        );
-      }
       setErrorMessage(null);
     } catch (err: any) {
       setErrorMessage(err.message || 'No valid data rows found in the uploaded file or link.');
@@ -148,7 +131,6 @@ export const WebImportTab: React.FC<WebImportTabProps> = ({
 
     setLoading(true);
     setErrorMessage(null);
-    setSuccessMessage(null);
 
     const reader = new FileReader();
     reader.onload = evt => {
@@ -174,7 +156,6 @@ export const WebImportTab: React.FC<WebImportTabProps> = ({
 
     setLoading(true);
     setErrorMessage(null);
-    setSuccessMessage(null);
 
     try {
       processRawRows(parseSheetText(clipboardText));
@@ -195,7 +176,6 @@ export const WebImportTab: React.FC<WebImportTabProps> = ({
 
     setLoading(true);
     setErrorMessage(null);
-    setSuccessMessage(null);
 
     try {
       const rows = await fetchGoogleSheetRows(googleSheetUrl);
@@ -266,27 +246,6 @@ export const WebImportTab: React.FC<WebImportTabProps> = ({
               </div>
             )}
           </div>
-        </div>
-      )}
-
-      {successMessage && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            background: 'var(--accent-emerald-light)',
-            border: '1px solid var(--accent-emerald-border)',
-            color: 'var(--accent-emerald-dark)',
-            padding: '14px 18px',
-            borderRadius: 'var(--radius-md)',
-            marginBottom: 20,
-            fontSize: 13,
-            fontWeight: 600,
-          }}
-        >
-          <CheckCircle size={20} />
-          <div>{successMessage}</div>
         </div>
       )}
 
@@ -436,43 +395,6 @@ export const WebImportTab: React.FC<WebImportTabProps> = ({
             Import Registration Data
           </h3>
         </div>
-
-        {!isSetupComplete && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 10,
-              padding: '12px 16px',
-              marginBottom: 14,
-              borderRadius: 'var(--radius-md)',
-              background: '#fffbeb',
-              border: '1px solid #fde68a',
-              color: '#92400e',
-              fontSize: 12.5,
-              fontWeight: 600,
-            }}
-          >
-            <Lock size={16} style={{ flexShrink: 0 }} />
-            <span>
-              {selectedTournamentType === 'individual' && !cutoffDate ? (
-                <>
-                  Enter the <strong>Age Cutoff Date</strong> in Step 1 above before importing players.
-                </>
-              ) : selectedTournamentType === 'individual' &&
-                ageGroupPreset === 'custom' &&
-                customCategories.length === 0 ? (
-                <>
-                  Add at least one <strong>Custom Age Category</strong> in Step 1 above (paste text or add one by one) before importing players.
-                </>
-              ) : (
-                <>
-                  Select <strong>Individual Event</strong> or <strong>Team Event</strong> in Step 1 above before importing players.
-                </>
-              )}
-            </span>
-          </div>
-        )}
 
         <div
           style={{

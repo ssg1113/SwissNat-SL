@@ -5,12 +5,10 @@ import {
   ClipboardPaste,
   Link as LinkIcon,
   Sparkles,
-  CheckCircle2,
   AlertCircle,
   RefreshCw,
   ExternalLink,
   X,
-  Lock,
 } from 'lucide-react';
 import { SAMPLE_GOOGLE_FORM_DATA } from '../../core/sampleData';
 import {
@@ -36,7 +34,6 @@ import type {
 interface MobileImportViewProps {
   onRecordsImported: (records: NatRecord[], rawData: RawPlayerRow[], mapping: ColumnMapping) => void;
   splitMode: SplitMode;
-  currentRecords: NatRecord[];
   onGoToPlayers: () => void;
   onNotify?: (msg: string) => void;
   selectedTournamentType: TournamentType | null;
@@ -56,7 +53,6 @@ interface MobileImportViewProps {
 export const MobileImportView: React.FC<MobileImportViewProps> = ({
   onRecordsImported,
   splitMode,
-  currentRecords,
   onGoToPlayers,
   onNotify,
   selectedTournamentType,
@@ -201,52 +197,6 @@ export const MobileImportView: React.FC<MobileImportViewProps> = ({
 
   return (
     <div style={{ padding: '16px 14px 80px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {/* Current Records Quick Banner */}
-      {currentRecords.length > 0 && (
-        <div
-          style={{
-            background: 'var(--accent-emerald-light)',
-            border: '1px solid var(--accent-emerald-border)',
-            borderRadius: 'var(--radius-md)',
-            padding: '12px 14px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <CheckCircle2 size={18} color="var(--accent-emerald-dark)" />
-            <div>
-              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-emerald-dark)' }}>
-                {currentRecords.length} Players Active ({tournamentConfig.tournamentType === 'team' ? 'Team' : 'Individual'})
-              </div>
-              <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>
-                {tournamentConfig.tournamentType === 'team'
-                  ? `${new Set(currentRecords.map(r => r.Clubnumber).filter(Boolean)).size} Teams • Ready for Swiss-Manager`
-                  : `Cutoff: ${tournamentConfig.cutoffDate} • Ready for Swiss-Manager`}
-              </div>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={onGoToPlayers}
-            style={{
-              padding: '6px 12px',
-              fontSize: 12,
-              fontWeight: 700,
-              borderRadius: 6,
-              background: 'var(--accent-emerald)',
-              color: '#ffffff',
-              border: 'none',
-              cursor: 'pointer',
-            }}
-          >
-            View Players
-          </button>
-        </div>
-      )}
-
       {/* STEP 1: Tournament Type & Cutoff Date Setup */}
       <TournamentSetupCard
         selectedType={selectedTournamentType}
@@ -301,35 +251,6 @@ export const MobileImportView: React.FC<MobileImportViewProps> = ({
               </a>
             )}
           </div>
-        </div>
-      )}
-
-      {/* Step 2 Lock Notice */}
-      {!isSetupComplete && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '10px 12px',
-            borderRadius: 'var(--radius-md)',
-            background: '#fffbeb',
-            border: '1px solid #fde68a',
-            color: '#92400e',
-            fontSize: 12,
-            fontWeight: 600,
-          }}
-        >
-          <Lock size={15} style={{ flexShrink: 0 }} />
-          <span>
-            {selectedTournamentType === 'individual' && !cutoffDate
-              ? 'Enter the Age Cutoff Date in Step 1 above to unlock import.'
-              : selectedTournamentType === 'individual' &&
-                ageGroupPreset === 'custom' &&
-                customCategories.length === 0
-              ? 'Add at least one Custom Age Category in Step 1 above to unlock import.'
-              : 'Select Individual or Team Event in Step 1 above to unlock import.'}
-          </span>
         </div>
       )}
 

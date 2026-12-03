@@ -253,32 +253,6 @@ export const TournamentSetupCard: React.FC<TournamentSetupCardProps> = ({
         </div>
       </div>
 
-      {/* Team Event Info Strip (Cutoff Date is hidden in Team Event) */}
-      {selectedType === 'team' && (
-        <div
-          style={{
-            marginTop: compact ? 12 : 16,
-            padding: compact ? '10px 12px' : '12px 16px',
-            borderRadius: 'var(--radius-md)',
-            background: 'var(--accent-emerald-light)',
-            border: '1px solid var(--accent-emerald-border)',
-            color: 'var(--accent-emerald-dark)',
-            fontSize: compact ? 11.5 : 12.5,
-            lineHeight: 1.5,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-          }}
-        >
-          <CheckCircle2 size={17} style={{ flexShrink: 0 }} />
-          <span>
-            <strong>Team Event Active:</strong> Upload or paste your team sheet below (e.g.{' '}
-            <code>School Name, Age Group, Name - Player 1..7, FIDE ID - Player 1..7</code>). Each team row expands into 1 row per player in exact board order without mixing teams, with Club Numbers like{' '}
-            <strong>801, 802…</strong> (U08 Boys) and <strong>5801, 5802…</strong> (U08 Girls).
-          </span>
-        </div>
-      )}
-
       {/* 2. Cutoff Date & Age Group Brackets — Shown ONLY for Individual Event */}
       {selectedType === 'individual' && (
         <div

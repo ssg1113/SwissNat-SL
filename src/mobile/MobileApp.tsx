@@ -121,7 +121,6 @@ export const MobileApp: React.FC<MobileAppProps> = ({
           <MobileImportView
             onRecordsImported={onImport}
             splitMode={splitMode}
-            currentRecords={records}
             onGoToPlayers={() => setActiveTab('players')}
             onNotify={onNotify}
             selectedTournamentType={selectedTournamentType}

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, ClipboardPaste, X, Sparkles, Trash2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Plus, ClipboardPaste, X, Sparkles, Trash2 } from 'lucide-react';
 import type { CustomAgeCategory, CustomCategoryGender } from '../../core/types';
 import {
   parseCustomCategoriesFromText,
@@ -21,25 +21,15 @@ export const CustomCategoriesEditor: React.FC<CustomCategoriesEditorProps> = ({
 }) => {
   const [inputMode, setInputMode] = useState<'paste' | 'single'>('paste');
   const [pasteText, setPasteText] = useState('');
-  const [feedback, setFeedback] = useState<{ kind: 'success' | 'warn'; msg: string } | null>(null);
 
   // Single-category builder state
   const [catType, setCatType] = useState<'under' | 'over' | 'open'>('under');
   const [catAge, setCatAge] = useState<string>('15');
   const [catGender, setCatGender] = useState<CustomCategoryGender>('both');
 
-  const showFeedback = (kind: 'success' | 'warn', msg: string) => {
-    setFeedback({ kind, msg });
-    setTimeout(() => setFeedback(null), 4000);
-  };
-
   const handleExtractFromPaste = (replaceExisting = false) => {
     const parsed = parseCustomCategoriesFromText(pasteText);
     if (parsed.length === 0) {
-      showFeedback(
-        'warn',
-        'No age categories detected. Try examples like "Under 06, U08, U10, U15, Over 15 Open" or "6, 8, 10, 12, 15".'
-      );
       return;
     }
 
@@ -49,12 +39,6 @@ export const CustomCategoriesEditor: React.FC<CustomCategoriesEditorProps> = ({
 
     onChange(next);
     setPasteText('');
-    showFeedback(
-      'success',
-      replaceExisting
-        ? `Replaced list with ${parsed.length} extracted ${parsed.length === 1 ? 'category' : 'categories'}.`
-        : `Added ${parsed.length} ${parsed.length === 1 ? 'category' : 'categories'} (total: ${next.length}).`
-    );
   };
 
   const handleAddSingle = () => {
@@ -63,13 +47,11 @@ export const CustomCategoriesEditor: React.FC<CustomCategoriesEditorProps> = ({
       const minAge = catType === 'under' ? 4 : 5;
       const maxAge = catType === 'under' ? 25 : 80;
       if (isNaN(parsedAge) || parsedAge < minAge || parsedAge > maxAge) {
-        showFeedback('warn', `Enter a valid age between ${minAge} and ${maxAge}.`);
         return;
       }
       const item = createCustomAgeCategory(catType, parsedAge, catGender);
       const next = sortAndDedupeCustomCategories([...categories, item]);
       onChange(next);
-      showFeedback('success', `Added "${item.label}" (${getCustomCategoryClubPreview(item)}).`);
       return;
     }
 
@@ -81,7 +63,6 @@ export const CustomCategoriesEditor: React.FC<CustomCategoriesEditorProps> = ({
     );
     const next = sortAndDedupeCustomCategories([...categories, openItem]);
     onChange(next);
-    showFeedback('success', `Added "${openItem.label}" (${getCustomCategoryClubPreview(openItem)}).`);
   };
 
   const handleRemove = (id: string) => {
@@ -90,12 +71,10 @@ export const CustomCategoriesEditor: React.FC<CustomCategoriesEditorProps> = ({
 
   const handleClearAll = () => {
     onChange([]);
-    setFeedback(null);
   };
 
-  const applyQuickTemplate = (items: CustomAgeCategory[], title: string) => {
+  const applyQuickTemplate = (items: CustomAgeCategory[]) => {
     onChange(sortAndDedupeCustomCategories(items));
-    showFeedback('success', `Loaded ${title} (${items.length} categories).`);
   };
 
   return (
@@ -377,17 +356,14 @@ export const CustomCategoriesEditor: React.FC<CustomCategoriesEditorProps> = ({
           <button
             type="button"
             onClick={() =>
-              applyQuickTemplate(
-                [
-                  createCustomAgeCategory('under', 6, 'both'),
-                  createCustomAgeCategory('under', 8, 'both'),
-                  createCustomAgeCategory('under', 10, 'both'),
-                  createCustomAgeCategory('under', 12, 'both'),
-                  createCustomAgeCategory('under', 15, 'both'),
-                  createCustomAgeCategory('open', 0, 'boys', 'Open Category'),
-                ],
-                'Youth + U15 + Open'
-              )
+              applyQuickTemplate([
+                createCustomAgeCategory('under', 6, 'both'),
+                createCustomAgeCategory('under', 8, 'both'),
+                createCustomAgeCategory('under', 10, 'both'),
+                createCustomAgeCategory('under', 12, 'both'),
+                createCustomAgeCategory('under', 15, 'both'),
+                createCustomAgeCategory('open', 0, 'boys', 'Open Category'),
+              ])
             }
             style={{
               padding: '3px 8px',
@@ -406,8 +382,7 @@ export const CustomCategoriesEditor: React.FC<CustomCategoriesEditorProps> = ({
             type="button"
             onClick={() =>
               applyQuickTemplate(
-                [6, 8, 10, 12, 14, 16, 18, 20].map(a => createCustomAgeCategory('under', a, 'both')),
-                'Standard Even U06–U20'
+                [6, 8, 10, 12, 14, 16, 18, 20].map(a => createCustomAgeCategory('under', a, 'both'))
               )
             }
             style={{
@@ -427,8 +402,7 @@ export const CustomCategoriesEditor: React.FC<CustomCategoriesEditorProps> = ({
             type="button"
             onClick={() =>
               applyQuickTemplate(
-                [7, 9, 11, 13, 15, 17, 19].map(a => createCustomAgeCategory('under', a, 'both')),
-                'Schools Odd U07–U19'
+                [7, 9, 11, 13, 15, 17, 19].map(a => createCustomAgeCategory('under', a, 'both'))
               )
             }
             style={{
@@ -444,28 +418,6 @@ export const CustomCategoriesEditor: React.FC<CustomCategoriesEditorProps> = ({
           >
             U07–U19 (Odd)
           </button>
-        </div>
-      )}
-
-      {/* Feedback Banner */}
-      {feedback && (
-        <div
-          style={{
-            marginTop: 8,
-            padding: '6px 10px',
-            borderRadius: 'var(--radius-sm)',
-            background: feedback.kind === 'success' ? 'var(--accent-emerald-light)' : '#fffbeb',
-            border: `1px solid ${feedback.kind === 'success' ? 'var(--accent-emerald-border)' : '#fde68a'}`,
-            color: feedback.kind === 'success' ? 'var(--accent-emerald-dark)' : '#92400e',
-            fontSize: 11.5,
-            fontWeight: 600,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-          }}
-        >
-          {feedback.kind === 'success' ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />}
-          <span>{feedback.msg}</span>
         </div>
       )}
 
